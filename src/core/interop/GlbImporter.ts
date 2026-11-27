@@ -1,6 +1,14 @@
 import type { SpriteId } from '../../assets/TextureAtlas.ts';
+import type { EcsCustomSpriteDef } from '../ecs/EcsProjectSchema.ts';
 import { convertGlbYUpToPixerZUp } from '../math/Perspective3DMath.ts';
+import {
+  extractGlbMaterial,
+  type GltfImageDef,
+  type GltfMaterialDef,
+  type GltfTextureDef,
+} from './GlbMaterialExtractor.ts';
 import { sanitizeInteropId } from './InteropTypes.ts';
+import { encodeRgbaToPng } from './PngDecoder.ts';
 
 export const MAX_GLB_BYTES = 16 * 1024 * 1024;
 export const MAX_GLB_VERTICES = 65536;
@@ -100,12 +108,14 @@ export interface GlbImportStats {
   triangleCount: number;
   hasUvs: boolean;
   hasNormals: boolean;
+  hasEmbeddedTexture: boolean;
 }
 
 export interface GlbImportResult {
   model: ImportedModel3DDef;
   stats: GlbImportStats;
   warnings: string[];
+  extractedSprite?: EcsCustomSpriteDef;
 }
 
 interface GltfBufferDef {
@@ -133,6 +143,7 @@ interface GltfPrimitiveDef {
   attributes?: Record<string, number>;
   indices?: number;
   mode?: number;
+  material?: number;
 }
 
 interface GltfMeshDef {
@@ -163,6 +174,9 @@ interface GltfRoot {
   accessors?: GltfAccessorDef[];
   bufferViews?: GltfBufferViewDef[];
   buffers?: GltfBufferDef[];
+  materials?: GltfMaterialDef[];
+  textures?: GltfTextureDef[];
+  images?: GltfImageDef[];
 }
 
 interface ValidatedAccessor {
@@ -617,6 +631,7 @@ export function parseGlbToModel3D(bytes: Uint8Array, options?: GlbImportOptions)
   let totalPrims = 0;
   let primsWithNormals = 0;
   let primsWithUvs = 0;
+  let primaryMaterialIdx: number | undefined;
 
   const pixerScratch: [number, number, number] = [0, 0, 0];
   const normalMat = new Float64Array(9);
@@ -632,6 +647,9 @@ export function parseGlbToModel3D(bytes: Uint8Array, options?: GlbImportOptions)
     if (!attrs || typeof attrs.POSITION !== 'number') {
       warnings.push('Skipped primitive missing POSITION attribute');
       return;
+    }
+    if (primaryMaterialIdx === undefined && isNonNegativeInt(prim.material)) {
+      primaryMaterialIdx = prim.material;
     }
 
     const posAcc = validateAccessor(gltf!, buffers, attrs.POSITION, 'VEC3', [COMP_FLOAT], 'POSITION');
@@ -884,6 +902,8 @@ export function parseGlbToModel3D(bytes: Uint8Array, options?: GlbImportOptions)
 
     const rawName = options?.name ?? meshes[0]?.name ?? 'Imported GLB Model';
     const id = sanitizeInteropId(options?.modelId ?? rawName, 'glb_model');
+    const mat = extractGlbMaterial(gltf, buffers, primaryMaterialIdx, id, warnings, MAX_GLB_BYTES);
+    const resolvedSpriteId = options?.spriteId ?? (mat.sprite ? (mat.sprite.id as SpriteId) : undefined);
 
     return {
       model: {
@@ -895,9 +915,11 @@ export function parseGlbToModel3D(bytes: Uint8Array, options?: GlbImportOptions)
           normals,
           uvs,
           indices,
-          spriteId: options?.spriteId,
-          roughness: 0.58,
-          metallic: 0.1,
+          spriteId: resolvedSpriteId,
+          ...(mat.tint !== undefined ? { tint: mat.tint } : {}),
+          roughness: mat.roughness,
+          metallic: mat.metallic,
+          emissive: mat.emissive,
         },
         boundsSize: [boundsW, boundsD, boundsH],
       },
@@ -906,13 +928,17 @@ export function parseGlbToModel3D(bytes: Uint8Array, options?: GlbImportOptions)
         triangleCount: Math.floor(totalIndices / 3),
         hasUvs: totalPrims > 0 && primsWithUvs === totalPrims,
         hasNormals: totalPrims > 0 && primsWithNormals === totalPrims,
+        hasEmbeddedTexture: mat.hasEmbeddedTexture,
       },
       warnings,
+      ...(mat.sprite ? { extractedSprite: mat.sprite } : {}),
     };
   }
 
   const rawName = options?.name ?? meshes[0]?.name ?? 'Empty GLB Model';
   const id = sanitizeInteropId(options?.modelId ?? rawName, 'glb_model');
+  const mat = extractGlbMaterial(gltf, buffers, primaryMaterialIdx, id, warnings, MAX_GLB_BYTES);
+  const resolvedSpriteId = options?.spriteId ?? (mat.sprite ? (mat.sprite.id as SpriteId) : undefined);
   warnings.push('No triangle geometry decoded from GLB');
   return {
     model: {
@@ -924,9 +950,11 @@ export function parseGlbToModel3D(bytes: Uint8Array, options?: GlbImportOptions)
         normals,
         uvs,
         indices,
-        spriteId: options?.spriteId,
-        roughness: 0.58,
-        metallic: 0.1,
+        spriteId: resolvedSpriteId,
+        ...(mat.tint !== undefined ? { tint: mat.tint } : {}),
+        roughness: mat.roughness,
+        metallic: mat.metallic,
+        emissive: mat.emissive,
       },
       boundsSize: [0, 0, 0],
     },
@@ -935,32 +963,57 @@ export function parseGlbToModel3D(bytes: Uint8Array, options?: GlbImportOptions)
       triangleCount: 0,
       hasUvs: false,
       hasNormals: false,
+      hasEmbeddedTexture: mat.hasEmbeddedTexture,
     },
     warnings,
+    ...(mat.sprite ? { extractedSprite: mat.sprite } : {}),
   };
 }
 
-/**
- * Constructs a clean, spec-compliant binary GLB v2 shaded unit cube
- * (24 vertices, 12 triangles, outward normals, UVs) for unit tests & one-click demo import.
- */
-export function buildSampleGlbCube(): Uint8Array {
+function buildSampleBrickTexturePng(): Uint8Array {
+  const w = 16;
+  const h = 16;
+  const rgba = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    const row = y >> 2;
+    const stagger = (row & 1) !== 0 ? 4 : 0;
+    for (let x = 0; x < w; x++) {
+      const lx = (x + stagger) & 7;
+      const ly = y & 3;
+      const isMortar = lx === 0 || ly === 0;
+      const isCheck = (((x >> 2) + (y >> 2)) & 1) === 0;
+      const off = (y * w + x) * 4;
+      if (isMortar) {
+        rgba[off] = 62;
+        rgba[off + 1] = 56;
+        rgba[off + 2] = 66;
+        rgba[off + 3] = 255;
+      } else if (isCheck) {
+        rgba[off] = 196;
+        rgba[off + 1] = 104;
+        rgba[off + 2] = 72;
+        rgba[off + 3] = 255;
+      } else {
+        rgba[off] = 164;
+        rgba[off + 1] = 84;
+        rgba[off + 2] = 62;
+        rgba[off + 3] = 255;
+      }
+    }
+  }
+  return encodeRgbaToPng(rgba, w, h);
+}
+
+function assembleSampleGlbCube(includeTexture: boolean): Uint8Array {
   // 6 faces x 4 vertices in glTF Y-Up right-handed coordinates: X in [-0.5, 0.5], Y in [0, 1], Z in [-0.5, 0.5]
   const positions = new Float32Array([
-    // +Z Front
     -0.5, 0, 0.5,   0.5, 0, 0.5,   0.5, 1, 0.5,  -0.5, 1, 0.5,
-    // -Z Back
     0.5, 0, -0.5,  -0.5, 0, -0.5, -0.5, 1, -0.5,  0.5, 1, -0.5,
-    // +X Right
     0.5, 0, 0.5,   0.5, 0, -0.5,  0.5, 1, -0.5,  0.5, 1, 0.5,
-    // -X Left
     -0.5, 0, -0.5, -0.5, 0, 0.5,  -0.5, 1, 0.5, -0.5, 1, -0.5,
-    // +Y Top
     -0.5, 1, 0.5,   0.5, 1, 0.5,   0.5, 1, -0.5, -0.5, 1, -0.5,
-    // -Y Bottom
     -0.5, 0, -0.5,  0.5, 0, -0.5,  0.5, 0, 0.5, -0.5, 0, 0.5,
   ]);
-
   const normals = new Float32Array([
     0, 0, 1,   0, 0, 1,   0, 0, 1,   0, 0, 1,
     0, 0, -1,  0, 0, -1,  0, 0, -1,  0, 0, -1,
@@ -969,68 +1022,83 @@ export function buildSampleGlbCube(): Uint8Array {
     0, 1, 0,   0, 1, 0,   0, 1, 0,   0, 1, 0,
     0, -1, 0,  0, -1, 0,  0, -1, 0,  0, -1, 0,
   ]);
-
   const uvs = new Float32Array([
-    0, 1, 1, 1, 1, 0, 0, 0,
-    0, 1, 1, 1, 1, 0, 0, 0,
-    0, 1, 1, 1, 1, 0, 0, 0,
-    0, 1, 1, 1, 1, 0, 0, 0,
-    0, 1, 1, 1, 1, 0, 0, 0,
-    0, 1, 1, 1, 1, 0, 0, 0,
+    0, 1, 1, 1, 1, 0, 0, 0,  0, 1, 1, 1, 1, 0, 0, 0,
+    0, 1, 1, 1, 1, 0, 0, 0,  0, 1, 1, 1, 1, 0, 0, 0,
+    0, 1, 1, 1, 1, 0, 0, 0,  0, 1, 1, 1, 1, 0, 0, 0,
   ]);
-
   const indices = new Uint16Array(36);
   for (let f = 0; f < 6; f++) {
     const v = f * 4;
     const i = f * 6;
-    indices[i] = v;
-    indices[i + 1] = v + 1;
-    indices[i + 2] = v + 2;
-    indices[i + 3] = v;
-    indices[i + 4] = v + 2;
-    indices[i + 5] = v + 3;
+    indices[i] = v; indices[i + 1] = v + 1; indices[i + 2] = v + 2;
+    indices[i + 3] = v; indices[i + 4] = v + 2; indices[i + 5] = v + 3;
   }
 
   const posBytes = positions.byteLength; // 288
   const normBytes = normals.byteLength; // 288
   const uvBytes = uvs.byteLength; // 192
   const idxBytes = indices.byteLength; // 72
-  const binUnpaddedLen = posBytes + normBytes + uvBytes + idxBytes; // 840
+  const geomBytes = posBytes + normBytes + uvBytes + idxBytes; // 840 (4-byte aligned)
+  const pngBytes = includeTexture ? buildSampleBrickTexturePng() : null;
+  const binUnpaddedLen = geomBytes + (pngBytes ? pngBytes.byteLength : 0);
   const binLen = (binUnpaddedLen + 3) & ~3;
 
-  const gltfJson = JSON.stringify({
+  const bufferViews: GltfBufferViewDef[] = [
+    { buffer: 0, byteOffset: 0, byteLength: posBytes },
+    { buffer: 0, byteOffset: posBytes, byteLength: normBytes },
+    { buffer: 0, byteOffset: posBytes + normBytes, byteLength: uvBytes },
+    { buffer: 0, byteOffset: posBytes + normBytes + uvBytes, byteLength: idxBytes },
+  ];
+  if (pngBytes) {
+    bufferViews.push({ buffer: 0, byteOffset: geomBytes, byteLength: pngBytes.byteLength });
+  }
+
+  const label = includeTexture ? 'SampleTexturedCube' : 'SampleShadedCube';
+  const gltfDoc: Record<string, unknown> = {
     asset: { version: '2.0', generator: 'Pixer-GlbImporter-Sample' },
     scene: 0,
     scenes: [{ nodes: [0] }],
-    nodes: [{ name: 'SampleShadedCube', mesh: 0 }],
+    nodes: [{ name: label, mesh: 0 }],
     meshes: [
       {
-        name: 'SampleShadedCube',
+        name: label,
         primitives: [
           {
             attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 },
             indices: 3,
             mode: 4,
+            ...(includeTexture ? { material: 0 } : {}),
           },
         ],
       },
     ],
     buffers: [{ byteLength: binLen }],
-    bufferViews: [
-      { buffer: 0, byteOffset: 0, byteLength: posBytes },
-      { buffer: 0, byteOffset: posBytes, byteLength: normBytes },
-      { buffer: 0, byteOffset: posBytes + normBytes, byteLength: uvBytes },
-      { buffer: 0, byteOffset: posBytes + normBytes + uvBytes, byteLength: idxBytes },
-    ],
+    bufferViews,
     accessors: [
       { bufferView: 0, componentType: COMP_FLOAT, count: 24, type: 'VEC3', min: [-0.5, 0, -0.5], max: [0.5, 1, 0.5] },
       { bufferView: 1, componentType: COMP_FLOAT, count: 24, type: 'VEC3' },
       { bufferView: 2, componentType: COMP_FLOAT, count: 24, type: 'VEC2' },
       { bufferView: 3, componentType: COMP_UNSIGNED_SHORT, count: 36, type: 'SCALAR' },
     ],
-  });
+  };
 
-  const jsonRaw = encodeUtf8(gltfJson);
+  if (includeTexture) {
+    gltfDoc.images = [{ bufferView: 4, mimeType: 'image/png', name: 'SampleBrickTex' }];
+    gltfDoc.textures = [{ source: 0 }];
+    gltfDoc.materials = [
+      {
+        name: 'SampleBrickMat',
+        pbrMetallicRoughness: {
+          baseColorTexture: { index: 0 },
+          roughnessFactor: 0.45,
+          metallicFactor: 0.15,
+        },
+      },
+    ];
+  }
+
+  const jsonRaw = encodeUtf8(JSON.stringify(gltfDoc));
   const jsonPaddedLen = (jsonRaw.byteLength + 3) & ~3;
   const totalLen = 12 + 8 + jsonPaddedLen + 8 + binLen;
 
@@ -1057,6 +1125,24 @@ export function buildSampleGlbCube(): Uint8Array {
   out.set(new Uint8Array(normals.buffer), cursor + posBytes);
   out.set(new Uint8Array(uvs.buffer), cursor + posBytes + normBytes);
   out.set(new Uint8Array(indices.buffer), cursor + posBytes + normBytes + uvBytes);
-
+  if (pngBytes) {
+    out.set(pngBytes, cursor + geomBytes);
+  }
   return out;
+}
+
+/**
+ * Constructs a clean, spec-compliant binary GLB v2 shaded unit cube
+ * (24 vertices, 12 triangles, outward normals, UVs) for unit tests & one-click demo import.
+ */
+export function buildSampleGlbCube(): Uint8Array {
+  return assembleSampleGlbCube(false);
+}
+
+/**
+ * Constructs a spec-compliant binary GLB v2 shaded unit cube with an embedded 16x16
+ * checkerboard/brick PNG texture inside its BIN chunk and PBR material metadata.
+ */
+export function buildSampleTexturedGlbCube(): Uint8Array {
+  return assembleSampleGlbCube(true);
 }
