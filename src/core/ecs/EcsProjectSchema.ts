@@ -4,6 +4,14 @@ import type { Camera3DProjectionMode } from '../math/Perspective3DMath.ts';
 import type { AnimationStateMachineDef } from '../sim/AnimationStateMachine.ts';
 import type { CartridgeId, SimEvent } from '../types/WorldTypes.ts';
 import {
+  ECS_AUDIO_BGM_KEYS,
+  ECS_AUDIO_SFX_KEYS,
+  ECS_AUDIO_TACTILE_KEYS,
+  validateAudioManifest,
+  type EcsAudioChannel,
+  type EcsAudioManifestDef,
+} from './EcsAudioSchema.ts';
+import {
   validateCutsceneDef,
   type EcsCameraMotionKind,
   type EcsCutsceneDef,
@@ -17,7 +25,13 @@ import type { EcsWorldMapDef } from './EcsTilemapTypes.ts';
 import { validateVoxelCellDef } from './EcsVoxelVolume.ts';
 
 export {
+  ECS_AUDIO_BGM_KEYS,
+  ECS_AUDIO_SFX_KEYS,
+  ECS_AUDIO_TACTILE_KEYS,
+  validateAudioManifest,
   validateCutsceneDef,
+  type EcsAudioChannel,
+  type EcsAudioManifestDef,
   type EcsCameraMotionKind,
   type EcsCutsceneDef,
   type EcsCutsceneShotDef,
@@ -601,6 +615,8 @@ export interface EcsProjectV2 {
   customSprites?: Record<string, EcsCustomSpriteDef>;
   /** Optional project-embedded 3D cuboid / glTF models (Phase B). */
   models3d?: Record<string, EcsModel3DDef>;
+  /** Optional external audio asset manifest (CDN/relative .opus/.mp3 URLs, zero procedural synth). */
+  audioManifest?: EcsAudioManifestDef;
   paths: Record<string, EcsWaypoint[]>;
   animations: AnimationStateMachineDef[];
   prefabs: Record<string, EcsPrefabDef>;
@@ -722,6 +738,9 @@ export function validateEcsProjectV2(raw: unknown): EcsValidationResult {
         errors.push(...validateModel3DDef(def, `models3d.${key}`));
       }
     }
+  }
+  if (p.audioManifest !== undefined) {
+    errors.push(...validateAudioManifest(p.audioManifest, 'audioManifest'));
   }
   if (p.worldMap?.rooms) {
     for (let rIdx = 0; rIdx < p.worldMap.rooms.length; rIdx++) {

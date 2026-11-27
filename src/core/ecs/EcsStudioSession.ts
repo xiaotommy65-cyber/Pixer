@@ -9,6 +9,8 @@ import {
   cloneEcsProject,
   getEntityPrefabId,
   validateEcsProjectV2,
+  type EcsAudioChannel,
+  type EcsAudioManifestDef,
   type EcsComponentOverrides,
   type EcsCustomSpriteDef,
   type EcsCutsceneDef,
@@ -38,6 +40,7 @@ import {
   handlePatchEntity,
   handleRemoveAiProfile,
   handleRemoveAnimation,
+  handleRemoveAudioCue,
   handleRemoveCustomSprite,
   handleRemoveCutscene,
   handleRemoveEntity,
@@ -49,6 +52,7 @@ import {
   handleRevertPrefabOverrides,
   handleSaveEntityAsPrefab,
   handleSetAtmosphere,
+  handleSetAudioManifest,
   handleSetCamera3DPose,
   handleSetGlobal,
   handleSetProjection,
@@ -62,6 +66,7 @@ import {
   handleUpdatePrefab,
   handleUpsertAiProfile,
   handleUpsertAnimation,
+  handleUpsertAudioCue,
   handleUpsertCustomSprite,
   handleUpsertCutscene,
   handleUpsertHudGauge,
@@ -293,7 +298,10 @@ export type EcsStudioCommand =
       type: 'align_entities';
       entityIds: string[];
       mode: EcsAlignEntitiesMode;
-    };
+    }
+  | { type: 'set_audio_manifest'; manifest: EcsAudioManifestDef; merge?: boolean }
+  | { type: 'upsert_audio_cue'; channel: EcsAudioChannel; key: string; url: string }
+  | { type: 'remove_audio_cue'; channel: EcsAudioChannel; key: string };
 
 export const ECS_COMMAND_CATALOG: readonly EcsCommandGrammarEntry[] = [
   { type: 'ensure_world_map', category: 'world_map', fields: 'cols?, rows?, roomName?', note: 'Initialize a 32px multi-room HD-2D worldMap if missing.' },
@@ -347,6 +355,9 @@ export const ECS_COMMAND_CATALOG: readonly EcsCommandGrammarEntry[] = [
   { type: 'duplicate_entities', category: 'entity', fields: 'entityIds[], offsetX?, offsetY?, offsetZ?, targetRoomId?', note: 'Clone one or more entities in a single Undo step with optional 2D/3D offset and target room.' },
   { type: 'transform_entities', category: 'entity', fields: 'entityIds[], deltaX?, deltaY?, deltaZ?, deltaYaw?, scaleMult?, snapGrid?, snapStoryZ?', note: 'Batch move, elevate, rotate yaw, scale, and grid/story snap entities in one Undo step.' },
   { type: 'align_entities', category: 'entity', fields: 'entityIds[], mode: "align_x"|"align_y"|"align_z"|"distribute_x"|"distribute_y"|"snap_floor"', note: 'Align/distribute selected entities along X/Y/Z or snap entities to exact 3D voxel floor support height.' },
+  { type: 'set_audio_manifest', category: 'assets', fields: 'manifest: {baseUrl?, bgm?, sfx?, tactile?}, merge?', note: 'Set or merge project external audio manifest (CDN/relative .opus/.mp3 URLs, zero procedural synth).' },
+  { type: 'upsert_audio_cue', category: 'assets', fields: 'channel: "sfx"|"bgm"|"tactile", key, url', note: 'Bind or update a validated external audio cue URL in project.audioManifest.' },
+  { type: 'remove_audio_cue', category: 'assets', fields: 'channel: "sfx"|"bgm"|"tactile", key', note: 'Remove an external audio cue binding from project.audioManifest.' },
 ] as const;
 
 export interface EcsHistoryItem {
@@ -467,6 +478,17 @@ export class EcsStudioSession {
       });
     }
     return out;
+  }
+
+  public getAudioManifest(): EcsAudioManifestDef | undefined {
+    const m = this.doc.audioManifest;
+    if (!m) return undefined;
+    return {
+      ...(m.baseUrl !== undefined ? { baseUrl: m.baseUrl } : {}),
+      ...(m.bgm ? { bgm: { ...m.bgm } } : {}),
+      ...(m.sfx ? { sfx: { ...m.sfx } } : {}),
+      ...(m.tactile ? { tactile: { ...m.tactile } } : {}),
+    };
   }
 
   public onChange(fn: (doc: EcsProjectV2, revision: number) => void): () => void {
@@ -623,6 +645,12 @@ export class EcsStudioSession {
         return handleTransformEntities(next, cmd);
       case 'align_entities':
         return handleAlignEntities(next, cmd);
+      case 'set_audio_manifest':
+        return handleSetAudioManifest(next, cmd.manifest, cmd.merge);
+      case 'upsert_audio_cue':
+        return handleUpsertAudioCue(next, cmd.channel, cmd.key, cmd.url);
+      case 'remove_audio_cue':
+        return handleRemoveAudioCue(next, cmd.channel, cmd.key);
       default:
         return { ok: false, summary: '未知指令', errors: ['Unknown ECS command'] };
     }

@@ -3,6 +3,7 @@ import { HybridAiDirector, type AiProvider } from '../ai/AiProvider.ts';
 import { serializeCartridgeObservation, type UnifiedGameObservation } from '../ai/ObservationSerializer.ts';
 import type {
   ExternalAudioBank,
+  ExternalAudioManifest,
   SoundPreset,
   TactilePhase,
   TactileSwitchProfile,
@@ -14,6 +15,7 @@ import { DataCartridgeRuntime } from '../sim/DataCartridgeRuntime.ts';
 import { FEEDBACK_RECIPES } from '../sim/JuiceSystem.ts';
 import {
   DEFAULT_RUNTIME_PARAMS,
+  type BgmTheme,
   type CartridgeId,
   type CartridgeMeta,
   type FeedbackPreset,
@@ -177,6 +179,38 @@ export class EngineHost {
 
   public unlockAudio(): void {
     this.synth.unlock();
+  }
+
+  public loadAudioManifest(manifest: ExternalAudioManifest | undefined): void {
+    const hasEntries =
+      manifest !== undefined &&
+      Boolean(
+        manifest.baseUrl ||
+          (manifest.bgm && Object.keys(manifest.bgm).length > 0) ||
+          (manifest.sfx && Object.keys(manifest.sfx).length > 0) ||
+          (manifest.tactile && Object.keys(manifest.tactile).length > 0),
+      );
+    if (!hasEntries || !manifest) {
+      this.synth.clearManifest();
+      return;
+    }
+    this.synth.loadManifest(manifest);
+  }
+
+  public getAudioManifest(): Readonly<ExternalAudioManifest> {
+    return this.synth.getManifest();
+  }
+
+  public previewAudioSfx(preset: SoundPreset): void {
+    this.synth.unlock();
+    this.synth.playPreset(preset);
+  }
+
+  public previewAudioBgm(theme: BgmTheme | null): void {
+    if (theme !== null) {
+      this.synth.unlock();
+    }
+    this.synth.setBgmTheme(theme);
   }
 
   public playUiSound(preset: SoundPreset): void {
