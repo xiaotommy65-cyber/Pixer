@@ -34,7 +34,7 @@ import {
 } from '../../src/ui/EcsWorkbenchGizmoController.ts';
 
 test('Workstation 2.0 batch commands (duplicate_entities, transform_entities, align_entities) support atomic Undo/Redo & voxel snap_floor', () => {
-  assert.equal(ECS_COMMAND_CATALOG.length, 51, 'ECS_COMMAND_CATALOG must have exact 51 entries');
+  assert.equal(ECS_COMMAND_CATALOG.length, 54, 'ECS_COMMAND_CATALOG must have exact 54 entries');
   const session = new EcsStudioSession(OBSIDIAN_CITADEL_PROJECT);
   const initialCount = session.getProject().entities.length;
 
