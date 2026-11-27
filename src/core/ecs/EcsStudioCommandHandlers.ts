@@ -52,6 +52,12 @@ import {
 } from './EcsTilemapTypes.ts';
 
 export {
+  handleRemoveAudioCue,
+  handleSetAudioManifest,
+  handleUpsertAudioCue,
+} from './EcsStudioAudioHandlers.ts';
+
+export {
   mergeOverridesIntoTarget,
   type AlignEntitiesInput,
   type DuplicateEntitiesInput,
