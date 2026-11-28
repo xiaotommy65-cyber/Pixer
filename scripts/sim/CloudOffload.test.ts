@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { PIXER_MCP_PROTOCOL_VERSION } from '../../src/core/ai/PixerMcpProtocol.ts';
 import { ExternalAudioBank } from '../../src/core/audio/ExternalAudioBank.ts';
 import {
   CloudSyncClient,
@@ -356,6 +357,211 @@ test('Edge Remote Streamable HTTP MCP (/api/mcp) enforces Bearer auth, private s
     result?: { structuredContent?: { project?: { meta?: { code?: string } } } };
   };
   assert.equal(privRpc.result?.structuredContent?.project?.meta?.code, 'PA-14');
+});
+
+test('Edge Remote Streamable HTTP MCP (/api/mcp) supports Mcp-Session-Id persistence, 202 notifications, DELETE teardown, GET 405 & CORS headers', async () => {
+  const env = createMockCloudEnv();
+  const authHeaders = {
+    'Content-Type': 'application/json',
+    Authorization: 'Bearer secret-mcp-token',
+  };
+
+  // 1. CORS preflight advertises Streamable HTTP headers & DELETE method
+  const preflightResp = await handleEdgeRequest(
+    new Request('https://api.pixer.test/api/mcp', {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://xiaotommy65-cyber.github.io' },
+    }),
+    env,
+  );
+  assert.equal(preflightResp.status, 204);
+  assert.match(preflightResp.headers.get('Access-Control-Allow-Methods') ?? '', /\bDELETE\b/);
+  assert.match(preflightResp.headers.get('Access-Control-Allow-Headers') ?? '', /Mcp-Session-Id/);
+  assert.match(preflightResp.headers.get('Access-Control-Allow-Headers') ?? '', /Mcp-Protocol-Version/);
+  assert.match(preflightResp.headers.get('Access-Control-Expose-Headers') ?? '', /Mcp-Session-Id/);
+  assert.match(preflightResp.headers.get('Access-Control-Expose-Headers') ?? '', /Mcp-Protocol-Version/);
+  assert.match(preflightResp.headers.get('Access-Control-Expose-Headers') ?? '', /\bETag\b/);
+
+  // 2. GET /api/mcp enforces Bearer auth (401) and returns 405 with Allow header when authenticated
+  const unauthGetResp = await handleEdgeRequest(new Request('https://api.pixer.test/api/mcp', { method: 'GET' }), env);
+  assert.equal(unauthGetResp.status, 401);
+
+  const authGetResp = await handleEdgeRequest(
+    new Request('https://api.pixer.test/api/mcp', {
+      method: 'GET',
+      headers: { Authorization: 'Bearer secret-mcp-token' },
+    }),
+    env,
+  );
+  assert.equal(authGetResp.status, 405);
+  assert.equal(authGetResp.headers.get('Allow'), 'POST, DELETE, OPTIONS');
+  assert.equal(authGetResp.headers.get('Mcp-Protocol-Version'), PIXER_MCP_PROTOCOL_VERSION);
+
+  // 3. Stateful initialize creates a fresh Mcp-Session-Id + echoes Mcp-Protocol-Version
+  const initResp = await handleEdgeRequest(
+    new Request('https://api.pixer.test/api/mcp', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: PIXER_MCP_PROTOCOL_VERSION, clientInfo: { name: 'test-client', version: '1.0' } },
+      }),
+    }),
+    env,
+  );
+  assert.equal(initResp.status, 200);
+  const sessionId = initResp.headers.get('Mcp-Session-Id');
+  assert.ok(sessionId && /^[a-zA-Z0-9_-]{8,64}$/.test(sessionId));
+  assert.equal(initResp.headers.get('Mcp-Protocol-Version'), PIXER_MCP_PROTOCOL_VERSION);
+
+  // 4. notifications/initialized returns HTTP 202 Accepted with empty body + session & protocol headers
+  const notifResp = await handleEdgeRequest(
+    new Request('https://api.pixer.test/api/mcp', {
+      method: 'POST',
+      headers: { ...authHeaders, 'Mcp-Session-Id': sessionId },
+      body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+    }),
+    env,
+  );
+  assert.equal(notifResp.status, 202);
+  assert.equal(await notifResp.text(), '');
+  assert.equal(notifResp.headers.get('Mcp-Session-Id'), sessionId);
+  assert.equal(notifResp.headers.get('Mcp-Protocol-Version'), PIXER_MCP_PROTOCOL_VERSION);
+
+  // 5. Mutating dispatch_ecs_command persists across consecutive requests on the same Mcp-Session-Id
+  const editResp = await handleEdgeRequest(
+    new Request('https://api.pixer.test/api/mcp', {
+      method: 'POST',
+      headers: { ...authHeaders, 'Mcp-Session-Id': sessionId },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: {
+          name: 'dispatch_ecs_command',
+          arguments: { command: { type: 'set_global', key: 'streamable_flag', value: 77 } },
+        },
+      }),
+    }),
+    env,
+  );
+  assert.equal(editResp.status, 200);
+  assert.equal(editResp.headers.get('Mcp-Session-Id'), sessionId);
+  const editRpc = (await editResp.json()) as {
+    result?: { isError?: boolean; structuredContent?: { ok?: boolean; revision?: number } };
+  };
+  assert.equal(editRpc.result?.isError, false);
+  assert.equal(editRpc.result?.structuredContent?.ok, true);
+  assert.equal(editRpc.result?.structuredContent?.revision, 2);
+
+  // Second call on same session observes mutated global state
+  const readResp = await handleEdgeRequest(
+    new Request('https://api.pixer.test/api/mcp', {
+      method: 'POST',
+      headers: { ...authHeaders, 'Mcp-Session-Id': sessionId },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: { name: 'export_project_json', arguments: {} },
+      }),
+    }),
+    env,
+  );
+  assert.equal(readResp.status, 200);
+  assert.equal(readResp.headers.get('Mcp-Session-Id'), sessionId);
+  const readRpc = (await readResp.json()) as {
+    result?: { structuredContent?: { project?: { globals?: Record<string, number> } } };
+  };
+  assert.equal(readRpc.result?.structuredContent?.project?.globals?.streamable_flag, 77);
+
+  // Undo within same session reverts the edit cleanly
+  const undoResp = await handleEdgeRequest(
+    new Request('https://api.pixer.test/api/mcp', {
+      method: 'POST',
+      headers: { ...authHeaders, 'Mcp-Session-Id': sessionId },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 4,
+        method: 'tools/call',
+        params: { name: 'undo', arguments: {} },
+      }),
+    }),
+    env,
+  );
+  assert.equal(undoResp.status, 200);
+  const undoRpc = (await undoResp.json()) as {
+    result?: { isError?: boolean; structuredContent?: { ok?: boolean } };
+  };
+  assert.equal(undoRpc.result?.isError, false);
+  assert.equal(undoRpc.result?.structuredContent?.ok, true);
+
+  // 6. DELETE /api/mcp enforces Bearer auth and tears down the active session
+  const unauthDelResp = await handleEdgeRequest(
+    new Request('https://api.pixer.test/api/mcp', {
+      method: 'DELETE',
+      headers: { 'Mcp-Session-Id': sessionId },
+    }),
+    env,
+  );
+  assert.equal(unauthDelResp.status, 401);
+
+  const delResp = await handleEdgeRequest(
+    new Request('https://api.pixer.test/api/mcp', {
+      method: 'DELETE',
+      headers: { Authorization: 'Bearer secret-mcp-token', 'Mcp-Session-Id': sessionId },
+    }),
+    env,
+  );
+  assert.equal(delResp.status, 204);
+  assert.equal(delResp.headers.get('Mcp-Protocol-Version'), PIXER_MCP_PROTOCOL_VERSION);
+
+  // 7. Subsequent request with deleted or unknown Mcp-Session-Id returns 404
+  const afterDelResp = await handleEdgeRequest(
+    new Request('https://api.pixer.test/api/mcp', {
+      method: 'POST',
+      headers: { ...authHeaders, 'Mcp-Session-Id': sessionId },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'tools/list' }),
+    }),
+    env,
+  );
+  assert.equal(afterDelResp.status, 404);
+  assert.equal(afterDelResp.headers.get('Mcp-Protocol-Version'), PIXER_MCP_PROTOCOL_VERSION);
+
+  const unknownSessResp = await handleEdgeRequest(
+    new Request('https://api.pixer.test/api/mcp', {
+      method: 'POST',
+      headers: { ...authHeaders, 'Mcp-Session-Id': 'nonexistent-session-id-999' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 6, method: 'ping' }),
+    }),
+    env,
+  );
+  assert.equal(unknownSessResp.status, 404);
+
+  // 8. Re-initializing with an expired Mcp-Session-Id issues a fresh session ID; invalid format returns 400
+  const reinitResp = await handleEdgeRequest(
+    new Request('https://api.pixer.test/api/mcp', {
+      method: 'POST',
+      headers: { ...authHeaders, 'Mcp-Session-Id': sessionId },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'initialize', params: {} }),
+    }),
+    env,
+  );
+  assert.equal(reinitResp.status, 200);
+  const freshSessionId = reinitResp.headers.get('Mcp-Session-Id');
+  assert.ok(freshSessionId && freshSessionId !== sessionId);
+
+  const invalidSessResp = await handleEdgeRequest(
+    new Request('https://api.pixer.test/api/mcp', {
+      method: 'POST',
+      headers: { ...authHeaders, 'Mcp-Session-Id': '../bad session!' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 8, method: 'ping' }),
+    }),
+    env,
+  );
+  assert.equal(invalidSessResp.status, 400);
 });
 
 test('Cloud Edge API & Client edge cases: weak ETags, UTF-8 byte limit, SRAM future clock-skew clamp & non-JSON 502 error resilience', async () => {
