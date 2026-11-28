@@ -1,16 +1,72 @@
-import { PixerMcpSession } from '../../../src/core/ai/PixerMcpProtocol.ts';
+import { PIXER_MCP_PROTOCOL_VERSION, PixerMcpSession } from '../../../src/core/ai/PixerMcpProtocol.ts';
 import { validateEcsProjectV2, type EcsProjectV2 } from '../../../src/core/ecs/EcsProjectSchema.ts';
 import { OBSIDIAN_CITADEL_PROJECT } from '../../../src/game/obsidianCitadel/ObsidianCitadelProject.ts';
 import { createSupabaseMetadataStore } from './supabaseStore.ts';
-import type { WorkerEnv } from './types.ts';
+import type { CloudMetadataStore, WorkerEnv } from './types.ts';
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{2,47}$/;
 const SAFE_R2_KEY_RE = /^(assets\/(audio|sprites|manifests)|cartridges\/[a-z0-9][a-z0-9-]{2,47})\/[a-zA-Z0-9._-]+$/;
+const MCP_SESSION_ID_RE = /^[a-zA-Z0-9_-]{8,64}$/;
 
 const MAX_PROJECT_BYTES = 2 * 1024 * 1024; // 2 MiB
 const MAX_AUDIO_BYTES = 8 * 1024 * 1024; // 8 MiB
 const MAX_PNG_BYTES = 4 * 1024 * 1024; // 4 MiB
 const MAX_SRAM_BYTES = 256 * 1024; // 256 KiB
+
+const MAX_MCP_SESSIONS = 32;
+const MCP_SESSION_TTL_MS = 10 * 60 * 1000;
+interface McpSessionEntry { mcp: PixerMcpSession; slug: string | null; updatedAt: number; }
+const mcpSessions = new Map<string, McpSessionEntry>();
+
+function pruneMcpSessions(nowMs: number): void {
+  for (const [id, entry] of mcpSessions) {
+    if (nowMs - entry.updatedAt > MCP_SESSION_TTL_MS) mcpSessions.delete(id);
+  }
+}
+
+function getMcpSession(sessionId: string, nowMs = Date.now()): McpSessionEntry | null {
+  pruneMcpSessions(nowMs);
+  const entry = mcpSessions.get(sessionId);
+  if (!entry) return null;
+  entry.updatedAt = nowMs;
+  mcpSessions.delete(sessionId);
+  mcpSessions.set(sessionId, entry);
+  return entry;
+}
+
+function putMcpSession(sessionId: string, entry: McpSessionEntry, nowMs = Date.now()): void {
+  pruneMcpSessions(nowMs);
+  mcpSessions.delete(sessionId);
+  while (mcpSessions.size >= MAX_MCP_SESSIONS) {
+    const oldest = mcpSessions.keys().next().value;
+    if (oldest === undefined) break;
+    mcpSessions.delete(oldest);
+  }
+  mcpSessions.set(sessionId, entry);
+}
+
+async function loadMcpInitialProject(
+  slug: string | null,
+  store: CloudMetadataStore,
+  env: WorkerEnv,
+): Promise<EcsProjectV2 | null> {
+  let initialProj: EcsProjectV2 = OBSIDIAN_CITADEL_PROJECT;
+  if (slug && SLUG_RE.test(slug)) {
+    const rec = await store.getProjectBySlug(slug);
+    if (rec && rec.visibility !== 'private' && isSafeR2Key(rec.latest_r2_key)) {
+      const obj = await env.PIXER_ASSETS.get(rec.latest_r2_key);
+      if (obj) {
+        try {
+          const parsed = JSON.parse(await obj.text()) as unknown;
+          if (validateEcsProjectV2(parsed).ok) initialProj = parsed as EcsProjectV2;
+        } catch {
+          return null;
+        }
+      }
+    }
+  }
+  return initialProj;
+}
 
 const ASSET_ALLOWLIST: Record<string, { folder: 'audio' | 'sprites' | 'manifests'; contentType: string; maxBytes: number }> = {
   opus: { folder: 'audio', contentType: 'audio/ogg; codecs=opus', maxBytes: MAX_AUDIO_BYTES },
@@ -63,9 +119,10 @@ function resolveCorsHeaders(request: Request, env: WorkerEnv): Record<string, st
 
   return {
     'Access-Control-Allow-Origin': allowOrigin,
-    'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS',
-    'Access-Control-Allow-Headers': 'Authorization, Content-Type, If-Match, If-None-Match, X-Asset-Filename',
-    'Access-Control-Expose-Headers': 'ETag, Cache-Control',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers':
+      'Authorization, Content-Type, If-Match, If-None-Match, X-Asset-Filename, Mcp-Session-Id, Mcp-Protocol-Version',
+    'Access-Control-Expose-Headers': 'ETag, Cache-Control, Mcp-Session-Id, Mcp-Protocol-Version',
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer',
     Vary: 'Origin',
@@ -592,11 +649,26 @@ async function routeEdgeRequest(
     }
   }
 
-  // 7. Remote Streamable HTTP MCP Endpoint: POST /api/mcp
-  if (request.method === 'POST' && pathname === '/api/mcp') {
+  // 7. Remote Streamable HTTP MCP Endpoint: POST / DELETE / GET /api/mcp
+  if (pathname === '/api/mcp') {
     const token = extractBearerToken(request);
     if (!env.MCP_ACCESS_TOKEN || !token || !timingSafeEqualStr(token, env.MCP_ACCESS_TOKEN)) {
       return jsonResponse({ error: 'Unauthorized MCP access' }, 401, cors);
+    }
+    const protoHeader = { 'Mcp-Protocol-Version': PIXER_MCP_PROTOCOL_VERSION };
+    if (request.method === 'DELETE') {
+      const rawSessionId = request.headers.get('Mcp-Session-Id')?.trim() ?? '';
+      if (rawSessionId && !MCP_SESSION_ID_RE.test(rawSessionId)) {
+        return jsonResponse({ error: 'Invalid Mcp-Session-Id header' }, 400, cors);
+      }
+      if (rawSessionId) mcpSessions.delete(rawSessionId);
+      return new Response(null, { status: 204, headers: { ...cors, ...protoHeader } });
+    }
+    if (request.method !== 'POST') {
+      return jsonResponse({ error: 'Method Not Allowed: SSE streaming is not enabled' }, 405, cors, {
+        Allow: 'POST, DELETE, OPTIONS',
+        ...protoHeader,
+      });
     }
     if (exceedsContentLength(request, MAX_PROJECT_BYTES)) {
       return jsonResponse({ error: 'MCP payload exceeds limit' }, 413, cors);
@@ -611,27 +683,49 @@ async function routeEdgeRequest(
     } catch {
       return jsonResponse({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }, 400, cors);
     }
-    const slug = url.searchParams.get('slug');
-    let initialProj: EcsProjectV2 = OBSIDIAN_CITADEL_PROJECT;
-    if (slug && SLUG_RE.test(slug)) {
-      const rec = await store.getProjectBySlug(slug);
-      if (rec && rec.visibility !== 'private' && isSafeR2Key(rec.latest_r2_key)) {
-        const obj = await env.PIXER_ASSETS.get(rec.latest_r2_key);
-        if (obj) {
-          try {
-            const parsed = JSON.parse(await obj.text()) as unknown;
-            if (validateEcsProjectV2(parsed).ok) {
-              initialProj = parsed as EcsProjectV2;
-            }
-          } catch {
-            return jsonResponse({ error: 'Corrupted project JSON in R2 storage' }, 502, cors);
-          }
-        }
+    const rawSessionId = request.headers.get('Mcp-Session-Id')?.trim() ?? '';
+    if (rawSessionId && !MCP_SESSION_ID_RE.test(rawSessionId)) {
+      return jsonResponse({ error: 'Invalid Mcp-Session-Id header' }, 400, cors);
+    }
+    const rpcObj =
+      typeof rpcPayload === 'object' && rpcPayload !== null && !Array.isArray(rpcPayload)
+        ? (rpcPayload as Record<string, unknown>)
+        : null;
+    const isInitialize = rpcObj?.jsonrpc === '2.0' && rpcObj.method === 'initialize';
+    const rawSlug = url.searchParams.get('slug');
+    const slug = rawSlug && SLUG_RE.test(rawSlug) ? rawSlug : null;
+    const nowMs = Date.now();
+
+    let mcp: PixerMcpSession;
+    let activeSessionId: string | null = null;
+    if (rawSessionId && !isInitialize) {
+      const existing = getMcpSession(rawSessionId, nowMs);
+      if (!existing || existing.slug !== slug) {
+        return jsonResponse({ error: 'Unknown or expired MCP session' }, 404, cors, protoHeader);
+      }
+      mcp = existing.mcp;
+      activeSessionId = rawSessionId;
+    } else {
+      const initialProj = await loadMcpInitialProject(slug, store, env);
+      if (!initialProj) {
+        return jsonResponse({ error: 'Corrupted project JSON in R2 storage' }, 502, cors);
+      }
+      mcp = new PixerMcpSession(initialProj);
+      if (isInitialize) {
+        activeSessionId = crypto.randomUUID();
+        putMcpSession(activeSessionId, { mcp, slug, updatedAt: nowMs }, nowMs);
       }
     }
-    const mcp = new PixerMcpSession(initialProj);
+
     const rpcResp = mcp.handleRequest(rpcPayload);
-    return jsonResponse(rpcResp ?? { ok: true }, 200, cors);
+    const mcpHeaders: Record<string, string> = {
+      ...protoHeader,
+      ...(activeSessionId ? { 'Mcp-Session-Id': activeSessionId } : {}),
+    };
+    if (rpcResp === null) {
+      return new Response(null, { status: 202, headers: { ...cors, ...mcpHeaders } });
+    }
+    return jsonResponse(rpcResp, 200, cors, mcpHeaders);
   }
 
   return jsonResponse({ error: 'Not found' }, 404, cors);
