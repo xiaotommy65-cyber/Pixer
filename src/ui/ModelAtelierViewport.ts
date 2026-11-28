@@ -239,6 +239,10 @@ export class ModelAtelierViewport {
     });
   }
 
+  public syncAtlas(): void {
+    this.previewGpu?.syncAtlasIfDirty();
+  }
+
   public startRaf(): void {
     if (this.rafId !== 0 || this.destroyed || !this.isModalVisible()) return;
     const tick = (nowMs: number): void => {

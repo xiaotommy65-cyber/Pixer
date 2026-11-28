@@ -22,6 +22,7 @@ export default defineConfig(() => {
               { name: 'external-import', test: /src\/ui\/(ExternalImportModalView|InteropWorkerClient|PixelForgeImportTab)/ },
               { name: 'event-graph', test: /src\/ui\/EventGraphEditorView/ },
               { name: 'cloud-publish', test: /src\/ui\/CloudPublishModalView/ },
+              { name: 'audio-bank', test: /src\/ui\/EcsWorkbenchAudioBankPanel/ },
               {
                 name: 'ecs-workbench',
                 test: /src\/ui\/(EcsWorkbench[A-Za-z]*|EcsWorldRulesInspectorPanel|EcsMapDesignerPanel)/,

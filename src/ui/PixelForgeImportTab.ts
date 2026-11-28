@@ -610,6 +610,14 @@ export class PixelForgeImportTab {
     }
   }
 
+  public loadFile(file: File): Promise<void> {
+    return this.loadExternalImageFile(file);
+  }
+
+  public loadPackFile(file: File): Promise<void> {
+    return this.installUploadedPack(file);
+  }
+
   private async loadExternalImageFile(file: File): Promise<void> {
     this.forgeStatusEl.className = 'p7-interop-status';
     this.forgeStatusEl.textContent = `正在讀取與洗圖：${file.name}...`;

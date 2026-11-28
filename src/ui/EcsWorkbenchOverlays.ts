@@ -11,6 +11,7 @@ export interface WorkbenchOverlaysDeps {
   onLoadBuiltinProject: (project: EcsProjectV2) => void;
   onToggleQuadView: () => void;
   onOpenModelAtelier: () => void;
+  onOpenAudioBank?: () => void;
   onOpenClassicWorkshop: () => void;
   onTogglePlayPause: () => void;
   onToggleSidePanes: () => void;
@@ -213,6 +214,11 @@ export class EcsWorkbenchOverlays {
 
     push('指令', '切換四視圖', 'Quad View 3D 多視角', 'quad', () => this.deps.onToggleQuadView());
     push('指令', '開啟 3D 建模', 'Model Atelier 工坊', 'model 3d', () => this.deps.onOpenModelAtelier());
+    if (this.deps.onOpenAudioBank) {
+      push('指令', '開啟外部音訊庫', 'Audio Bank SFX/BGM/Tactile', 'audio bank sound sfx bgm', () =>
+        this.deps.onOpenAudioBank?.(),
+      );
+    }
     push('指令', '開啟像素畫室', 'Sprite Atelier 畫室', 'sprite pixel', () => this.deps.onOpenClassicWorkshop());
     push('指令', '開始/停止試玩', this.deps.isSimRunning() ? '返回編輯 [P]' : '開始試玩 [P]', 'play sim', () => this.deps.onTogglePlayPause());
     push('指令', '收合左右側欄', '放大中心視口 [Tab]', 'collapse pane', () => this.deps.onToggleSidePanes());
