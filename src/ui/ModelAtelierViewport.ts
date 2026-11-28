@@ -240,7 +240,7 @@ export class ModelAtelierViewport {
   }
 
   public syncAtlas(): void {
-    this.previewGpu?.syncAtlasIfDirty();
+    this.previewGpu?.syncAtlasToGpu();
   }
 
   public startRaf(): void {
