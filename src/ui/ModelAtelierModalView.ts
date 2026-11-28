@@ -1,13 +1,15 @@
 import type { SpriteId, TextureAtlas } from '../assets/TextureAtlas.ts';
 import { validateModel3DDef, type EcsModel3DDef } from '../core/ecs/EcsModel3D.ts';
-import type { EcsProjectV2 } from '../core/ecs/EcsProjectSchema.ts';
+import type { EcsCustomSpriteDef, EcsProjectV2 } from '../core/ecs/EcsProjectSchema.ts';
 import {
   buildSampleBbmodelJson,
   parseBbmodelToModel3D,
 } from '../core/interop/BbmodelImporter.ts';
 import {
   buildSampleGlbCube,
+  buildSampleTexturedGlbCube,
   parseGlbToModel3D,
+  type GlbImportResult,
 } from '../core/interop/GlbImporter.ts';
 import { sanitizeInteropId } from '../core/interop/InteropTypes.ts';
 import {
@@ -26,6 +28,7 @@ export interface ModelAtelierModalCallbacks {
   atlas: TextureAtlas;
   getProject: () => EcsProjectV2;
   getSpriteOptions: (proj: EcsProjectV2) => readonly { id: SpriteId; label: string }[];
+  onRegisterSprite?: (sprite: EcsCustomSpriteDef) => void;
   onSaveModel3D: (model: EcsModel3DDef) => void;
   onDeleteModel3D?: (modelId: string) => void;
   onSpawnModelEntity?: (modelId: string) => void;
@@ -57,6 +60,7 @@ export class ModelAtelierModalView {
   private activeModel: MutableModel3D;
   private selectedPartIdx = 0;
   private importNotice = '';
+  private pendingExtractedSprite: EcsCustomSpriteDef | null = null;
 
   constructor(callbacks: ModelAtelierModalCallbacks) {
     this.callbacks = callbacks;
@@ -151,12 +155,16 @@ export class ModelAtelierModalView {
     const sampleGlbBtn = makeButton('p7-btn p7-btn-xs', '載入範例 .glb');
     sampleGlbBtn.addEventListener('click', () => this.handleLoadSampleGlb(), { signal });
 
+    const sampleTexGlbBtn = makeButton('p7-btn p7-btn-xs p7-btn-accent', '載入範例貼圖 .glb');
+    sampleTexGlbBtn.dataset.testid = 'model-atelier-sample-textured-glb';
+    sampleTexGlbBtn.addEventListener('click', () => this.handleLoadSampleTexturedGlb(), { signal });
+
     const sampleBbBtn = makeButton('p7-btn p7-btn-xs', '載入範例 .bbmodel');
     sampleBbBtn.addEventListener('click', () => this.handleLoadSampleBbmodel(), { signal });
 
     const importActions = document.createElement('div');
     importActions.className = 'p7-prefab-actions';
-    importActions.append(importFileBtn, sampleGlbBtn, sampleBbBtn);
+    importActions.append(importFileBtn, sampleTexGlbBtn, sampleGlbBtn, sampleBbBtn);
 
     const partsTitle = document.createElement('div');
     partsTitle.className = 'p7-section-title';
@@ -297,6 +305,7 @@ export class ModelAtelierModalView {
   }
 
   private loadExistingModel(def: EcsModel3DDef): void {
+    this.pendingExtractedSprite = null;
     this.activeModel = toMutableModel(def);
     this.selectedPartIdx = this.activeModel.parts.length > 0 ? 0 : -1;
     this.importNotice = '';
@@ -304,6 +313,7 @@ export class ModelAtelierModalView {
   }
 
   private handleCreateNewModel(): void {
+    this.pendingExtractedSprite = null;
     const models = this.getProjectModelsMap();
     let idx = Object.keys(models).length + 1;
     let id = `cuboid_model_${String(idx).padStart(2, '0')}`;
@@ -336,6 +346,26 @@ export class ModelAtelierModalView {
     }
   }
 
+  private applyGlbImportResult(res: GlbImportResult, fallbackSprite: SpriteId, label: string): void {
+    if (res.extractedSprite) {
+      this.pendingExtractedSprite = res.extractedSprite;
+      this.callbacks.onRegisterSprite?.(res.extractedSprite);
+      this.viewport.syncAtlas();
+    } else {
+      this.pendingExtractedSprite = null;
+      if (res.model.rawMesh && !res.model.rawMesh.spriteId) {
+        res.model.rawMesh.spriteId = fallbackSprite;
+      }
+    }
+    this.activeModel = toMutableModel(res.model);
+    this.selectedPartIdx = this.activeModel.parts.length > 0 ? 0 : -1;
+    const texNote = res.stats.hasEmbeddedTexture
+      ? ` · 內嵌貼圖：${res.extractedSprite?.id ?? res.model.rawMesh?.spriteId ?? '已解析'}`
+      : ' · 無內嵌貼圖';
+    const warn = res.warnings.length > 0 ? ` · 警告：${res.warnings.join('；')}` : '';
+    this.importNotice = `${label}：${res.stats.vertexCount} 頂點 / ${res.stats.triangleCount} 三角面${texNote}${warn}`;
+  }
+
   private async handleImportFile(file: File): Promise<void> {
     const lower = file.name.toLowerCase();
     const baseName = file.name.replace(/\.[^.]+$/, '') || 'imported_model';
@@ -347,13 +377,10 @@ export class ModelAtelierModalView {
           modelId: sanitizeInteropId(baseName, 'glb_model'),
           name: baseName,
           targetHeightPx: 32,
-          spriteId: defaultSprite,
         });
-        this.activeModel = toMutableModel(res.model);
-        this.selectedPartIdx = this.activeModel.parts.length > 0 ? 0 : -1;
-        const warn = res.warnings.length > 0 ? ` (${res.warnings[0]})` : '';
-        this.importNotice = `已匯入 GLB：${res.stats.vertexCount} 頂點 / ${res.stats.triangleCount} 三角面${warn}`;
+        this.applyGlbImportResult(res, defaultSprite, '已匯入 GLB');
       } else {
+        this.pendingExtractedSprite = null;
         const text = await file.text();
         const res = parseBbmodelToModel3D(text, {
           modelId: sanitizeInteropId(baseName, 'bbmodel_prop'),
@@ -378,15 +405,24 @@ export class ModelAtelierModalView {
       modelId: 'sample_glb_cube',
       name: '範例 GLB 立方體',
       targetHeightPx: 28,
-      spriteId: defaultSprite,
     });
-    this.activeModel = toMutableModel(res.model);
-    this.selectedPartIdx = -1;
-    this.importNotice = `已載入範例 .glb（${res.stats.vertexCount} 頂點 / ${res.stats.triangleCount} 三角面）`;
+    this.applyGlbImportResult(res, defaultSprite, '已載入範例 .glb');
+    this.refreshAllUi();
+  }
+
+  private handleLoadSampleTexturedGlb(): void {
+    const [defaultSprite] = this.getDefaultSprites();
+    const res = parseGlbToModel3D(buildSampleTexturedGlbCube(), {
+      modelId: 'sample_textured_glb_cube',
+      name: '範例貼圖 GLB 立方體',
+      targetHeightPx: 28,
+    });
+    this.applyGlbImportResult(res, defaultSprite, '已載入範例貼圖 .glb');
     this.refreshAllUi();
   }
 
   private handleLoadSampleBbmodel(): void {
+    this.pendingExtractedSprite = null;
     const [defaultSprite] = this.getDefaultSprites();
     const res = parseBbmodelToModel3D(buildSampleBbmodelJson(), {
       defaultSpriteId: defaultSprite,
@@ -478,6 +514,14 @@ export class ModelAtelierModalView {
     }
     this.activeModel.id = cloned.id;
     this.activeModel.name = cloned.name;
+    if (
+      this.pendingExtractedSprite &&
+      cloned.rawMesh?.spriteId === this.pendingExtractedSprite.id &&
+      !this.callbacks.getProject().customSprites?.[this.pendingExtractedSprite.id]
+    ) {
+      this.callbacks.onRegisterSprite?.(this.pendingExtractedSprite);
+      this.viewport.syncAtlas();
+    }
     this.callbacks.onSaveModel3D(cloned);
     this.importNotice = `已儲存模型「${cloned.name}」(${cloned.id})`;
     this.refreshAllUi();

@@ -10,6 +10,7 @@ export type WorkbenchCamera3DViewChoice = Camera3DProjectionMode | 'quad';
 export interface EcsWorkbenchShellRefs {
   rootEl: HTMLElement;
   leftPaneEl: HTMLElement;
+  centerPaneEl: HTMLElement;
   rightPaneEl: HTMLElement;
   projectSelectEl: HTMLSelectElement;
   roomQuickSelectEl: HTMLSelectElement;
@@ -58,6 +59,7 @@ export interface EcsWorkbenchShellCallbacks {
   signal: AbortSignal;
   onOpenExternalImport: () => void;
   onOpenModelAtelier: () => void;
+  onOpenAudioBank: () => void;
   onOpenClassicWorkshop: () => void;
   onSelectBuiltinProject: (project: EcsProjectV2) => void;
   onSelectLeftTab: (tab: WorkbenchLeftTab) => void;
@@ -135,13 +137,21 @@ export function buildEcsWorkbenchShell(cb: EcsWorkbenchShellCallbacks): EcsWorkb
   modelBtn.title = '開啟 Blockbench 風格 3D 模型與 glTF 匯入工坊';
   modelBtn.addEventListener('click', cb.onOpenModelAtelier, { signal });
 
+  const audioBtn = document.createElement('button');
+  audioBtn.type = 'button';
+  audioBtn.className = 'p7-btn p7-btn-xs';
+  audioBtn.dataset.testid = 'open-audio-bank';
+  audioBtn.textContent = '音訊庫';
+  audioBtn.title = '編輯專案外部音訊清單（SFX / BGM / Tactile）並試聽';
+  audioBtn.addEventListener('click', cb.onOpenAudioBank, { signal });
+
   const classicBtn = document.createElement('button');
   classicBtn.type = 'button';
   classicBtn.className = 'p7-btn p7-btn-xs';
   classicBtn.textContent = '像素畫室';
   classicBtn.title = '開啟經典像素畫室與積木正交工坊';
   classicBtn.addEventListener('click', cb.onOpenClassicWorkshop, { signal });
-  headBtns.append(importBtn, modelBtn, classicBtn);
+  headBtns.append(importBtn, modelBtn, audioBtn, classicBtn);
   leftHeadRow.append(leftTitle, headBtns);
 
   const projectSelectEl = document.createElement('select');
@@ -558,6 +568,7 @@ export function buildEcsWorkbenchShell(cb: EcsWorkbenchShellCallbacks): EcsWorkb
   return {
     rootEl,
     leftPaneEl: leftPane,
+    centerPaneEl: centerPane,
     rightPaneEl: rightPane,
     projectSelectEl,
     roomQuickSelectEl,

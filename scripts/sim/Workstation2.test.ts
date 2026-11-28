@@ -16,6 +16,10 @@ import { createDefaultMapDesignerState } from '../../src/ui/EcsMapDesignerPanel.
 import { rotateVoxelShape } from '../../src/ui/EcsMapDesignerPanelTools.ts';
 import { createWorkbenchAgentApi } from '../../src/ui/EcsWorkbenchAgentAdapter.ts';
 import {
+  buildSpawnModel3DCommand,
+  classifyDroppedFileNames,
+} from '../../src/ui/EcsWorkbenchDropRouter.ts';
+import {
   clampWorkbenchPaneWidth,
   DEFAULT_WORKBENCH_PREFERENCES,
   loadWorkbenchPreferences,
@@ -396,4 +400,55 @@ test('Wave 7B preferences normalization, modal portal stacking, Scale/Yaw inspec
     graphSrc.includes('contextmenu') && graphSrc.includes('wheel'),
     'EventGraphEditorView must align contextmenu/pan/wheel zoom navigation',
   );
+});
+
+test('Wave 8 Track B: DropRouter extension routing, 3D spawn command, textured GLB sprite registration, and Audio Bank/runtime sync contracts', () => {
+  // 1. Extension classification priority
+  assert.equal(classifyDroppedFileNames(['hero.glb']), 'model3d');
+  assert.equal(classifyDroppedFileNames(['prop.bbmodel']), 'model3d');
+  assert.equal(classifyDroppedFileNames(['sheet.png']), 'image_forge');
+  assert.equal(classifyDroppedFileNames(['art.webp']), 'image_forge');
+  assert.equal(classifyDroppedFileNames(['map.ldtk', 'tiles.png']), 'external_standard');
+  assert.equal(classifyDroppedFileNames(['level.tmj']), 'external_standard');
+  assert.equal(classifyDroppedFileNames(['hero.aseprite']), 'external_standard');
+  assert.equal(classifyDroppedFileNames(['bundle.zip']), 'external_standard');
+  assert.equal(classifyDroppedFileNames(['jump.opus']), 'audio');
+  assert.equal(classifyDroppedFileNames(['bgm.mp3']), 'audio');
+  assert.equal(classifyDroppedFileNames(['notes.txt']), 'unsupported');
+
+  // 2. Spawn model 3D command helper targets room center with spatial3d + mesh3d
+  const built = buildSpawnModel3DCommand(OBSIDIAN_CITADEL_PROJECT, 'courtyard', 'sample_textured_glb_cube', 'Textured Cube');
+  assert.equal(built.command.type, 'spawn_entity');
+  assert.equal(built.command.entity.roomId, 'courtyard');
+  assert.equal(built.command.entity.components.mesh3d?.modelId, 'sample_textured_glb_cube');
+  assert.equal(built.command.entity.components.spatial3d?.dimensionMask, 3);
+
+  // 3. UI source contracts for Wave 8 Track B deliverables
+  const modelAtelierSrc = readFileSync(resolve(process.cwd(), 'src/ui/ModelAtelierModalView.ts'), 'utf8');
+  assert.ok(
+    modelAtelierSrc.includes('buildSampleTexturedGlbCube') &&
+      modelAtelierSrc.includes('onRegisterSprite') &&
+      modelAtelierSrc.includes('hasEmbeddedTexture'),
+    'ModelAtelierModalView must support textured sample GLB, sprite registration before save, and embedded texture notice',
+  );
+
+  const audioBankSrc = readFileSync(resolve(process.cwd(), 'src/ui/EcsWorkbenchAudioBankPanel.ts'), 'utf8');
+  assert.ok(
+    audioBankSrc.includes('ECS_AUDIO_SFX_KEYS') &&
+      audioBankSrc.includes('ECS_AUDIO_BGM_KEYS') &&
+      audioBankSrc.includes('ECS_AUDIO_TACTILE_KEYS') &&
+      audioBankSrc.includes('previewAudioSfx') &&
+      audioBankSrc.includes('previewAudioBgm') &&
+      !audioBankSrc.includes('.runner'),
+    'EcsWorkbenchAudioBankPanel must cover all 3 audio channels via EngineHost facade only',
+  );
+
+  const mainSrc = readFileSync(resolve(process.cwd(), 'src/main.ts'), 'utf8');
+  assert.ok(
+    mainSrc.includes('host.loadAudioManifest(proj.audioManifest)'),
+    'main.ts launchEcsProjectInArcade must sync project audioManifest into EngineHost',
+  );
+
+  const wbLines = readFileSync(resolve(process.cwd(), 'src/ui/EcsWorkbenchView.ts'), 'utf8').split(/\r?\n/).length;
+  assert.ok(wbLines <= 1114, `EcsWorkbenchView.ts must stay <= 1114 lines (got ${wbLines})`);
 });

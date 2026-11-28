@@ -496,6 +496,7 @@ export function createApp(): AppHandle | null {
 
   const launchEcsProjectInArcade = (proj: EcsProjectV2) => {
     syncProjectSpritesToSharedAtlas(proj);
+    host.loadAudioManifest(proj.audioManifest);
     registerCartridgePlugin({
       meta: {
         id: proj.meta.id,
@@ -821,11 +822,12 @@ export function createApp(): AppHandle | null {
           return;
         }
         if (res.notModified) return;
-        if (res.data.audioManifest) {
-          synth.loadManifest(res.data.audioManifest);
-        }
-        ecsSession.dispatch({ type: 'load_project', project: res.data.project });
-        launchEcsProjectInArcade(res.data.project);
+        const projectToLoad =
+          res.data.audioManifest && !res.data.project.audioManifest
+            ? { ...res.data.project, audioManifest: res.data.audioManifest }
+            : res.data.project;
+        ecsSession.dispatch({ type: 'load_project', project: projectToLoad });
+        launchEcsProjectInArcade(projectToLoad);
         appLogger.success('network', 'cloud.playSlug', `已載入雲端分享作品「${res.data.title}」`, {
           slug: res.data.slug,
           etag: res.data.etag,
