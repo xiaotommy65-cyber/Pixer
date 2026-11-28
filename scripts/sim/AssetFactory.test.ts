@@ -530,22 +530,27 @@ test('MCP audio tools validate safe URLs, support merge/upsert/remove/get, and m
   assert.equal(mcp.session.getAudioManifest()?.sfx?.ignite, undefined);
 });
 
-test('MCP tools/list exposes all 6 Asset Factory tools and AgentBridge provides full ingest & audio parity', () => {
+test('MCP tools/list exposes canonical 16 MCP 2.0 tools (incl. Asset Factory & audit) and AgentBridge provides full ingest & audio parity', () => {
   const mcp = new PixerMcpSession(OBSIDIAN_CITADEL_PROJECT);
   const listResp = mcp.handleRequest({ jsonrpc: '2.0', id: 42, method: 'tools/list' });
   assert.ok(listResp && !listResp.error);
   const tools = (listResp.result as { tools: McpToolDescriptor[] }).tools;
+  assert.equal(tools.length, 16, `Expected exactly 16 canonical MCP 2.0 tools, got ${tools.length}`);
   const names = new Set(tools.map((t) => t.name));
 
   for (const requiredTool of [
-    'ingest_external_image',
-    'ingest_external_glb',
-    'set_audio_manifest',
-    'upsert_audio_cue',
-    'remove_audio_cue',
-    'get_audio_manifest',
+    'ingest_image',
+    'ingest_glb',
+    'import_map',
+    'manage_audio_manifest',
+    'manage_asset_pack',
+    'audit_assets',
   ]) {
     assert.ok(names.has(requiredTool), `tools/list must include ${requiredTool}`);
+  }
+  for (const t of tools) {
+    assert.ok(t.annotations && typeof t.annotations.readOnlyHint === 'boolean', `Tool ${t.name} must declare annotations`);
+    assert.ok(t.outputSchema && t.outputSchema.type === 'object', `Tool ${t.name} must declare outputSchema`);
   }
 
   // AgentBridge parity check
