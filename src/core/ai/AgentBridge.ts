@@ -1,4 +1,5 @@
 import type { AtlasPoolStats } from '../gpu/GpuTypes.ts';
+import type { EcsAudioChannel, EcsAudioManifestDef } from '../ecs/EcsAudioSchema.ts';
 import { EcsCartridgeRuntime } from '../ecs/EcsCartridgeRuntime.ts';
 import {
   compileEventGraphToScript,
@@ -78,6 +79,12 @@ import {
 } from './EcsSpatialOracle.ts';
 import { serializeCartridgeObservation, type UnifiedGameObservation } from './ObservationSerializer.ts';
 import {
+  buildGlbIngestCommands,
+  buildImageIngestCommands,
+  type IngestExternalGlbArgs,
+  type IngestExternalImageArgs,
+} from './PixerMcpAssetFactoryTools.ts';
+import {
   queryEntitiesInBox,
   type EcsEntityBoxMatch,
   type EcsEntityBoxQuery,
@@ -93,11 +100,12 @@ import {
   validateAssetPackManifest,
   type BuiltinStarterPackGenre,
   type DecodedPngImage,
+  type GlbImportStats,
   type PixerAssetPackGenre,
   type PixerAssetPackManifest,
 } from '../interop/index.ts';
 
-export type { EcsEntityBoxMatch, EcsEntityBoxQuery };
+export type { EcsEntityBoxMatch, EcsEntityBoxQuery, IngestExternalGlbArgs, IngestExternalImageArgs };
 
 export type PixerPlatformMode = 'studio' | 'arcade';
 export type WorkbenchSliceCutawayMode = 'all' | 'ghost_above' | 'solo_floor';
@@ -218,6 +226,23 @@ export interface PixelAtelierEcsAgentApi {
     author?: string;
     description?: string;
   }): PixerAssetPackManifest | null;
+  ingestExternalImage(args: IngestExternalImageArgs): EcsCommandResult & {
+    createdSpriteIds?: string[];
+    animationIds?: string[];
+    prefabId?: string;
+    tileId?: number;
+    tileIds?: number[];
+    warnings?: string[];
+  };
+  ingestExternalGlb(args: IngestExternalGlbArgs): EcsCommandResult & {
+    modelId?: string;
+    extractedSpriteId?: string;
+    spawnedEntityId?: string;
+    stats?: GlbImportStats;
+    warnings?: string[];
+  };
+  getAudioManifest(): EcsAudioManifestDef | null;
+  upsertAudioCue(channel: EcsAudioChannel, key: string, url: string): EcsCommandResult;
   mountToConsole(): { ok: boolean; id?: CartridgeId };
 }
 
@@ -527,6 +552,56 @@ export function createAgentBridge(
         description: meta?.description ?? (meta?.author ? `Author: ${meta.author}` : undefined),
       });
     },
+    ingestExternalImage: (args) => {
+      if (!ecsSession) {
+        return { ok: false, revision: 0, summary: 'ECS Session 未初始化', errors: ['No EcsStudioSession bound'] };
+      }
+      const built = buildImageIngestCommands(ecsSession.getProject(), args);
+      if (!built.ok) {
+        return { ok: false, revision: ecsSession.getRevision(), summary: '外部圖片匯入失敗', errors: [built.error] };
+      }
+      const res = ecsSession.dispatchBatch(built.commands, built.summary);
+      if (res.ok) {
+        bridgeOpts.onSyncProjectSprites?.(ecsSession.getProject());
+        return {
+          ...res,
+          createdSpriteIds: built.createdSpriteIds,
+          ...(built.animationIds.length > 0 ? { animationIds: built.animationIds } : {}),
+          ...(built.prefabId ? { prefabId: built.prefabId } : {}),
+          ...(built.tileId !== undefined ? { tileId: built.tileId } : {}),
+          ...(built.tileIds && built.tileIds.length > 0 ? { tileIds: built.tileIds } : {}),
+          warnings: built.warnings,
+        };
+      }
+      return res;
+    },
+    ingestExternalGlb: (args) => {
+      if (!ecsSession) {
+        return { ok: false, revision: 0, summary: 'ECS Session 未初始化', errors: ['No EcsStudioSession bound'] };
+      }
+      const built = buildGlbIngestCommands(ecsSession.getProject(), args);
+      if (!built.ok) {
+        return { ok: false, revision: ecsSession.getRevision(), summary: '外部 3D 模型匯入失敗', errors: [built.error] };
+      }
+      const res = ecsSession.dispatchBatch(built.commands, built.summary);
+      if (res.ok) {
+        bridgeOpts.onSyncProjectSprites?.(ecsSession.getProject());
+        return {
+          ...res,
+          modelId: built.modelId,
+          ...(built.extractedSpriteId ? { extractedSpriteId: built.extractedSpriteId } : {}),
+          ...(built.spawnedEntityId ? { spawnedEntityId: built.spawnedEntityId } : {}),
+          stats: built.stats,
+          warnings: built.warnings,
+        };
+      }
+      return res;
+    },
+    getAudioManifest: () => (ecsSession ? (ecsSession.getAudioManifest() ?? {}) : null),
+    upsertAudioCue: (channel, key, url) =>
+      ecsSession
+        ? ecsSession.dispatch({ type: 'upsert_audio_cue', channel, key, url })
+        : { ok: false, revision: 0, summary: 'ECS Session 未初始化', errors: ['No EcsStudioSession bound'] },
     mountToConsole: () => {
       if (!ecsSession) return { ok: false };
       const proj = ecsSession.getProject();

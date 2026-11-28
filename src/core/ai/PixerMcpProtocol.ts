@@ -1,4 +1,11 @@
 import {
+  ECS_AUDIO_BGM_KEYS,
+  ECS_AUDIO_SFX_KEYS,
+  ECS_AUDIO_TACTILE_KEYS,
+  type EcsAudioChannel,
+  type EcsAudioManifestDef,
+} from '../ecs/EcsAudioSchema.ts';
+import {
   ECS_ATTACHABLE_COMPONENTS,
   ECS_COMMAND_CATALOG,
   EcsStudioSession,
@@ -27,6 +34,12 @@ import {
   type ReachabilityOptions,
 } from './EcsSpatialOracle.ts';
 import { critiqueCutsceneAesthetics } from './EcsCinematicOracle.ts';
+import {
+  ASSET_FACTORY_MCP_TOOLS,
+  buildGlbIngestCommands,
+  buildImageIngestCommands,
+  type McpToolDescriptor,
+} from './PixerMcpAssetFactoryTools.ts';
 import {
   buildAssetPackInstallCommands,
   buildBuiltinStarterPack,
@@ -57,11 +70,7 @@ export interface McpJsonRpcResponse {
   error?: { code: number; message: string; data?: unknown };
 }
 
-export interface McpToolDescriptor {
-  name: string;
-  description: string;
-  inputSchema: Record<string, unknown>;
-}
+export type { McpToolDescriptor };
 
 export interface EcsEntityBoxQuery {
   roomId?: string;
@@ -428,6 +437,7 @@ export const PIXER_MCP_TOOLS: readonly McpToolDescriptor[] = [
     description: 'Exports the full validated EcsProjectV2 JSON document and current revision number.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
+  ...ASSET_FACTORY_MCP_TOOLS,
 ];
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -829,6 +839,89 @@ export class PixerMcpSession {
         return makeToolSuccess({
           revision: this.session.getRevision(),
           project: this.session.getProject(),
+        });
+
+      case 'ingest_external_image': {
+        const built = buildImageIngestCommands(this.session.getProject(), args);
+        if (!built.ok) return makeToolError(built.error);
+        const res = this.session.dispatchBatch(built.commands, built.summary);
+        if (!res.ok) return makeToolError(res.summary, res);
+        return makeToolSuccess({
+          ok: true,
+          revision: res.revision,
+          summary: built.summary,
+          createdSpriteIds: built.createdSpriteIds,
+          ...(built.animationIds.length > 0 ? { animationIds: built.animationIds } : {}),
+          ...(built.prefabId ? { prefabId: built.prefabId } : {}),
+          ...(built.tileId !== undefined ? { tileId: built.tileId } : {}),
+          ...(built.tileIds && built.tileIds.length > 0 ? { tileIds: built.tileIds } : {}),
+          warnings: built.warnings,
+        });
+      }
+
+      case 'ingest_external_glb': {
+        const built = buildGlbIngestCommands(this.session.getProject(), args);
+        if (!built.ok) return makeToolError(built.error);
+        const res = this.session.dispatchBatch(built.commands, built.summary);
+        if (!res.ok) return makeToolError(res.summary, res);
+        return makeToolSuccess({
+          ok: true,
+          revision: res.revision,
+          summary: built.summary,
+          modelId: built.modelId,
+          ...(built.extractedSpriteId ? { extractedSpriteId: built.extractedSpriteId } : {}),
+          ...(built.spawnedEntityId ? { spawnedEntityId: built.spawnedEntityId } : {}),
+          stats: built.stats,
+          warnings: built.warnings,
+        });
+      }
+
+      case 'set_audio_manifest': {
+        if (!isRecord(args.manifest)) {
+          return makeToolError('Expected "manifest" object');
+        }
+        const res = this.session.dispatch({
+          type: 'set_audio_manifest',
+          manifest: args.manifest as unknown as EcsAudioManifestDef,
+          merge: args.merge === true,
+        });
+        return res.ok
+          ? makeToolSuccess({ ...res, manifest: this.session.getAudioManifest() ?? {} })
+          : makeToolError(res.summary, res);
+      }
+
+      case 'upsert_audio_cue': {
+        const res = this.session.dispatch({
+          type: 'upsert_audio_cue',
+          channel: args.channel as EcsAudioChannel,
+          key: typeof args.key === 'string' ? args.key : '',
+          url: typeof args.url === 'string' ? args.url : '',
+        });
+        return res.ok
+          ? makeToolSuccess({ ...res, manifest: this.session.getAudioManifest() ?? {} })
+          : makeToolError(res.summary, res);
+      }
+
+      case 'remove_audio_cue': {
+        const res = this.session.dispatch({
+          type: 'remove_audio_cue',
+          channel: args.channel as EcsAudioChannel,
+          key: typeof args.key === 'string' ? args.key : '',
+        });
+        return res.ok
+          ? makeToolSuccess({ ...res, manifest: this.session.getAudioManifest() ?? {} })
+          : makeToolError(res.summary, res);
+      }
+
+      case 'get_audio_manifest':
+        return makeToolSuccess({
+          revision: this.session.getRevision(),
+          manifest: this.session.getAudioManifest() ?? {},
+          allowedKeys: {
+            sfx: [...ECS_AUDIO_SFX_KEYS],
+            bgm: [...ECS_AUDIO_BGM_KEYS],
+            tactile: [...ECS_AUDIO_TACTILE_KEYS],
+          },
         });
 
       default:
