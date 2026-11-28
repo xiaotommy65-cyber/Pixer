@@ -18,8 +18,9 @@ import {
 } from '../interop/PixelForgeProcessor.ts';
 import { clampPixelForgeDim } from '../interop/PixelForgeQuantizer.ts';
 import { decodePngRgba, MAX_PNG_BYTES } from '../interop/PngDecoder.ts';
+import type { McpContentBlock, McpToolAnnotations, McpToolDescriptor } from './PixerMcpCatalog.ts';
 
-export interface McpToolDescriptor { name: string; description: string; inputSchema: Record<string, unknown>; }
+export type { McpContentBlock, McpToolAnnotations, McpToolDescriptor };
 export type AssetFactoryImageProfile = 'sprite' | 'wall_pair' | 'prop_emissive' | 'portrait' | 'tileset';
 
 export interface IngestExternalImageArgs {
@@ -338,10 +339,13 @@ export function buildGlbIngestCommands(
   };
 }
 
+const ASSET_FACTORY_OUT: Record<string, unknown> = { type: 'object', properties: { ok: { type: 'boolean' } }, additionalProperties: true };
+
 export const ASSET_FACTORY_MCP_TOOLS: readonly McpToolDescriptor[] = [
   {
     name: 'ingest_external_image',
     description: 'Decodes a base64 PNG (<= 16 MiB, <= 4096x4096), runs Pixel Forge Oklab+Bayer4 baking (sprite/wall_pair/prop_emissive/portrait/tileset), and commits atomically in 1 Undo step.',
+    annotations: { title: 'Ingest External Image', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       type: 'object',
       required: ['pngBase64'],
@@ -360,10 +364,12 @@ export const ASSET_FACTORY_MCP_TOOLS: readonly McpToolDescriptor[] = [
         tileLayer: { type: 'string', enum: [...VALID_TILE_LAYERS] },
       },
     },
+    outputSchema: ASSET_FACTORY_OUT,
   },
   {
     name: 'ingest_external_glb',
     description: 'Decodes a base64 binary GLB v2 (<= 16 MiB, <= 65536 verts), converts Y-Up to Z-Up, extracts embedded PNG texture & PBR params, registers customSprite + model3d, and optionally spawns a 3D entity in 1 Undo step.',
+    annotations: { title: 'Ingest External GLB', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       type: 'object',
       required: ['glbBase64'],
@@ -379,10 +385,12 @@ export const ASSET_FACTORY_MCP_TOOLS: readonly McpToolDescriptor[] = [
         },
       },
     },
+    outputSchema: ASSET_FACTORY_OUT,
   },
   {
     name: 'set_audio_manifest',
     description: 'Validates and sets (or merges with merge=true) project.audioManifest for external .opus/.mp3/.m4a CDN/static audio cues.',
+    annotations: { title: 'Set Audio Manifest', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       type: 'object',
       required: ['manifest'],
@@ -391,10 +399,12 @@ export const ASSET_FACTORY_MCP_TOOLS: readonly McpToolDescriptor[] = [
         merge: { type: 'boolean' },
       },
     },
+    outputSchema: ASSET_FACTORY_OUT,
   },
   {
     name: 'upsert_audio_cue',
     description: 'Validates safe URL and channel/key, then binds an external audio cue on project.audioManifest in 1 Undo step.',
+    annotations: { title: 'Upsert Audio Cue', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       type: 'object',
       required: ['channel', 'key', 'url'],
@@ -404,19 +414,24 @@ export const ASSET_FACTORY_MCP_TOOLS: readonly McpToolDescriptor[] = [
         url: { type: 'string' },
       },
     },
+    outputSchema: ASSET_FACTORY_OUT,
   },
   {
     name: 'remove_audio_cue',
     description: 'Removes a single audio cue key from sfx, bgm, or tactile in project.audioManifest in 1 Undo step.',
+    annotations: { title: 'Remove Audio Cue', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       type: 'object',
       required: ['channel', 'key'],
       properties: { channel: { type: 'string', enum: ['sfx', 'bgm', 'tactile'] }, key: { type: 'string' } },
     },
+    outputSchema: ASSET_FACTORY_OUT,
   },
   {
     name: 'get_audio_manifest',
     description: 'Returns the active project.audioManifest and allowed channel keys for sfx, bgm, and tactile.',
+    annotations: { title: 'Get Audio Manifest', readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    outputSchema: ASSET_FACTORY_OUT,
   },
 ];
