@@ -1,6 +1,7 @@
 import path from 'path';
 import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
+import {pixerLiveBridgePlugin} from './scripts/pixer-live-bridge-plugin.ts';
 
 export default defineConfig(() => {
   return {
@@ -42,6 +43,7 @@ export default defineConfig(() => {
       },
     },
     plugins: [
+      pixerLiveBridgePlugin(),
       VitePWA({
         registerType: 'autoUpdate',
         includeAssets: [
