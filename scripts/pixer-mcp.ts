@@ -7,6 +7,7 @@ import { ASTRAL_RIFT_PROJECT } from '../src/game/astralRift/AstralRiftProject.ts
 import { EMERALD_RUINS_PROJECT } from '../src/game/emeraldRuins/EmeraldRuinsProject.ts';
 import { OBSIDIAN_CITADEL_PROJECT } from '../src/game/obsidianCitadel/ObsidianCitadelProject.ts';
 import { RHYTHM_BASTION_PROJECT } from '../src/game/rhythmBastion/RhythmBastionProject.ts';
+import { SUNBREEZE_HAMLET_PROJECT } from '../src/game/sunbreezeHamlet/SunbreezeHamletProject.ts';
 
 const MAX_MCP_FRAME_BYTES = 16 * 1024 * 1024; // 16 MiB safety cap per JSON-RPC frame
 const DEFAULT_BRIDGE_ORIGIN = 'http://127.0.0.1:3000';
@@ -15,6 +16,7 @@ const BRIDGE_RPC_TIMEOUT_MS = 12_000;
 const BUILTIN_PROJECTS: readonly EcsProjectV2[] = [
   OBSIDIAN_CITADEL_PROJECT,
   EMERALD_RUINS_PROJECT,
+  SUNBREEZE_HAMLET_PROJECT,
   RHYTHM_BASTION_PROJECT,
   ASTRAL_RIFT_PROJECT,
 ];

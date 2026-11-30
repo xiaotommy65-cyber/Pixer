@@ -1,0 +1,27 @@
+{
+  "license": "CC0 1.0 Universal (Kenney Interface Sounds)",
+  "baseUrl": "./assets/packs/cc0-starter/audio/",
+  "sfx": {
+    "jump": "maximize_001.wav",
+    "star": "glass_002.wav",
+    "stomp": "drop_001.wav",
+    "hurt": "error_008.wav",
+    "laser": "glitch_003.wav",
+    "key": "confirmation_001.wav",
+    "win": "confirmation_004.wav",
+    "bounce": "pluck_001.wav",
+    "explode": "bong_001.wav",
+    "ignite": "open_001.wav",
+    "snap": "click_002.wav",
+    "charge": "maximize_007.wav",
+    "rail": "toggle_004.wav"
+  },
+  "tactile": {
+    "face": "click_002.wav",
+    "dpad": "tick_002.wav",
+    "bumper": "toggle_004.wav",
+    "system": "back_001.wav",
+    "ui": "back_001.wav",
+    "stick": "tick_002.wav"
+  }
+}

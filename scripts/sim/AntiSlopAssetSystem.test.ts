@@ -17,6 +17,11 @@ import { gradeRgbaSoftOklab, sliceHumanSpritesheet } from '../../src/core/intero
 import { PIXEL_FORGE_PALETTES } from '../../src/core/interop/PixelForgeQuantizer.ts';
 import { decodePngRgba, encodeRgbaToPng } from '../../src/core/interop/PngDecoder.ts';
 import { OBSIDIAN_CITADEL_PROJECT } from '../../src/game/obsidianCitadel/ObsidianCitadelProject.ts';
+import { SUNBREEZE_HAMLET_PROJECT } from '../../src/game/sunbreezeHamlet/SunbreezeHamletProject.ts';
+import { EcsCartridgeRuntime } from '../../src/core/ecs/EcsCartridgeRuntime.ts';
+import { validateEcsProjectV2 } from '../../src/core/ecs/EcsProjectSchema.ts';
+import { analyzeWorldMapReachability, analyzeWorldMap3DReachability } from '../../src/core/ai/EcsSpatialOracle.ts';
+import { createEmptyInputState, DEFAULT_RUNTIME_PARAMS } from '../../src/core/types/WorldTypes.ts';
 
 function encodePngB64(rgba: Uint8Array, w: number, h: number): string {
   return uint8ToBase64(encodeRgbaToPng(rgba, w, h));
@@ -577,5 +582,51 @@ test('MCP tools/list keeps EXACTLY 16 curated tools with anti-slop schemas on in
   const auditProps = auditTool.inputSchema.properties as Record<string, unknown>;
   for (const field of ['pngBase64', 'role', 'origin', 'sheetCols', 'sheetRows']) {
     assert.ok(field in auditProps, `audit_assets inputSchema must include "${field}"`);
+  }
+});
+
+test('PA-16 Sunbreeze Hamlet bundles 100% human_cc0 sprites & default CC0 WAV audio with zero soft-locks', () => {
+  const valid = validateEcsProjectV2(SUNBREEZE_HAMLET_PROJECT);
+  assert.equal(valid.ok, true, `Validation failed: ${valid.errors.join('; ')}`);
+
+  const sprites = Object.values(SUNBREEZE_HAMLET_PROJECT.customSprites ?? {});
+  assert.ok(sprites.length >= 20, `Expected >=20 CC0 sprites, got ${sprites.length}`);
+  for (const s of sprites) {
+    assert.equal(s.origin, 'human_cc0', `Sprite ${s.id} must be human_cc0`);
+    assert.equal(s.id.startsWith('castle_'), false);
+  }
+
+  const mcp = new PixerMcpSession(SUNBREEZE_HAMLET_PROJECT);
+  const audit = mcp.invokeTool('audit_assets', {});
+  assert.equal(audit.isError, false);
+  const a = audit.structuredContent as {
+    ok: boolean;
+    brokenSpriteRefs: unknown[];
+    brokenModelRefs: unknown[];
+    audioCoverage: { sfx: { bound: number }; tactile: { bound: number } };
+    assetSpecGaps: { totalSlots: number; verifiedSlots: number; placeholderSlots: unknown[] };
+  };
+  assert.equal(a.ok, true, `audit_assets broken refs: ${JSON.stringify(a.brokenSpriteRefs)}`);
+  assert.equal(a.brokenSpriteRefs.length, 0);
+  assert.equal(a.brokenModelRefs.length, 0);
+  assert.equal(a.audioCoverage.sfx.bound, 13);
+  assert.equal(a.audioCoverage.tactile.bound, 6);
+  assert.ok(a.assetSpecGaps.totalSlots >= 8);
+  assert.equal(a.assetSpecGaps.verifiedSlots, a.assetSpecGaps.totalSlots);
+  assert.equal(a.assetSpecGaps.placeholderSlots.length, 0);
+
+  const bfs2d = analyzeWorldMapReachability(SUNBREEZE_HAMLET_PROJECT);
+  assert.equal(bfs2d.pass, true, `PA-16 2D BFS soft-locks: ${JSON.stringify(bfs2d.softLockRisks)}`);
+  const bfs3d = analyzeWorldMap3DReachability(SUNBREEZE_HAMLET_PROJECT);
+  assert.equal(bfs3d.pass, true, `PA-16 3D BFS failed`);
+
+  const rt = new EcsCartridgeRuntime(SUNBREEZE_HAMLET_PROJECT);
+  for (let i = 0; i < 60; i++) {
+    rt.step(1 / 60, { ...createEmptyInputState(), up: i < 20 }, DEFAULT_RUNTIME_PARAMS);
+  }
+  const snap = rt.snapshot(DEFAULT_RUNTIME_PARAMS);
+  assert.ok(snap.entities.length >= 5);
+  for (const ent of snap.entities) {
+    assert.ok(Number.isFinite(ent.x) && Number.isFinite(ent.y), `Entity ${ent.id} position became NaN`);
   }
 });

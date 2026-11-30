@@ -2,6 +2,7 @@ import type { TextureAtlas } from '../assets/TextureAtlas.ts';
 import type { PixelAtelierWorkbenchAgentApi } from '../core/ai/AgentBridge.ts';
 import { analyzeWorldMapReachability } from '../core/ai/EcsSpatialOracle.ts';
 import { EcsCartridgeRuntime } from '../core/ecs/EcsCartridgeRuntime.ts';
+import { DEFAULT_CC0_AUDIO_MANIFEST } from '../core/ecs/EcsAudioSchema.ts';
 import { syncProjectCustomSpritesToAtlas } from '../core/ecs/EcsCustomSpriteCompiler.ts';
 import type { EcsPrefabDef, EcsProjectV2 } from '../core/ecs/EcsProjectSchema.ts';
 import type { EcsStudioCommand, EcsStudioSession } from '../core/ecs/EcsStudioSession.ts';
@@ -531,7 +532,7 @@ export class EcsWorkbenchView {
     const key = JSON.stringify(proj.audioManifest ?? null);
     if (force || key !== this.lastAudioManifestJson) {
       this.lastAudioManifestJson = key;
-      this.host.loadAudioManifest(proj.audioManifest);
+      this.host.loadAudioManifest(proj.audioManifest ?? DEFAULT_CC0_AUDIO_MANIFEST);
     }
     if (this.audioBankPanel?.isOpen()) this.audioBankPanel.syncFromSession();
     if (this.assetSpecPanel?.isOpen()) this.assetSpecPanel.syncFromSession();

@@ -6,7 +6,7 @@ compatibility_flags = ["nodejs_compat"]
 [vars]
 PUBLIC_CDN_BASE_URL = "https://cdn.pixer.app"
 ALLOWED_ORIGINS = "https://xiaotommy65-cyber.github.io,http://localhost:3000"
-SUPABASE_URL = "https://YOUR_PROJECT_REF.supabase.co"
+SUPABASE_URL = "https://gpiwzgsfcnidhzvslfmw.supabase.co"
 
 [[r2_buckets]]
 binding = "PIXER_ASSETS"

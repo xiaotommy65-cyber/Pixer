@@ -28,6 +28,7 @@ import {
 } from './core/ai/AgentBridge.ts';
 import { ExternalAudioBank } from './core/audio/ExternalAudioBank.ts';
 import { CloudSyncClient, resolveShareSlugFromSearch } from './core/cloud/index.ts';
+import { DEFAULT_CC0_AUDIO_MANIFEST } from './core/ecs/EcsAudioSchema.ts';
 import { EcsCartridgeRuntime } from './core/ecs/EcsCartridgeRuntime.ts';
 import { syncProjectCustomSpritesToAtlas } from './core/ecs/EcsCustomSpriteCompiler.ts';
 import type { EcsProjectV2 } from './core/ecs/EcsProjectSchema.ts';
@@ -85,6 +86,7 @@ export function createApp(): AppHandle | null {
   void appLogger.hydrateFromPersistence();
 
   const synth = new ExternalAudioBank();
+  synth.loadManifest(DEFAULT_CC0_AUDIO_MANIFEST);
   const runner = new CartridgeRunner('obsidian-citadel');
   const save = new SaveService();
   const bridge = new SceneGpuBridge();
@@ -508,7 +510,7 @@ export function createApp(): AppHandle | null {
 
   const launchEcsProjectInArcade = (proj: EcsProjectV2) => {
     syncProjectSpritesToSharedAtlas(proj);
-    host.loadAudioManifest(proj.audioManifest);
+    host.loadAudioManifest(proj.audioManifest ?? DEFAULT_CC0_AUDIO_MANIFEST);
     registerCartridgePlugin({
       meta: {
         id: proj.meta.id,
