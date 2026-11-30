@@ -1,3 +1,4 @@
+import { ECS_ASSET_ORIGINS, ECS_ASSET_ROLES } from '../ecs/EcsAssetSpec.ts';
 import { ECS_AUDIO_BGM_KEYS, ECS_AUDIO_SFX_KEYS, ECS_AUDIO_TACTILE_KEYS } from '../ecs/EcsAudioSchema.ts';
 import type { EcsProjectV2 } from '../ecs/EcsProjectSchema.ts';
 import { PIXEL_FORGE_PALETTES } from '../interop/PixelForgeProcessor.ts';
@@ -253,28 +254,63 @@ export const PIXER_MCP_TOOLS: readonly McpToolDescriptor[] = [
   },
   {
     name: 'audit_assets',
-    description: 'Audits customSprites, models3d, tileDefs, entity/prefab sprite & model references, and external audioManifest cue coverage across sfx/bgm/tactile.',
+    description: 'Audits customSprites, models3d, tileDefs, entity/prefab sprite & model references, audioManifest coverage, assetSpec slot gaps, and optional read-only PNG quality oracle checks.',
     annotations: ro('Audit Project Assets'),
-    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-    outputSchema: okOut({ revision: NUM, counts: OBJ, brokenSpriteRefs: OBJ_ARR, brokenModelRefs: OBJ_ARR, audioCoverage: OBJ }),
+    inputSchema: {
+      type: 'object',
+      properties: {
+        pngBase64: STR,
+        origin: { type: 'string', enum: [...ECS_ASSET_ORIGINS] },
+        role: { type: 'string', enum: [...ECS_ASSET_ROLES] },
+        sheetCols: { type: 'number', minimum: 1, maximum: 64 },
+        sheetRows: { type: 'number', minimum: 1, maximum: 64 },
+        requireTransparency: BOOL,
+        checkEdgeClipping: BOOL,
+        paletteId: { type: 'string', enum: [...VALID_FORGE_PALETTES] },
+      },
+      additionalProperties: false,
+    },
+    outputSchema: okOut({ revision: NUM, counts: OBJ, brokenSpriteRefs: OBJ_ARR, brokenModelRefs: OBJ_ARR, audioCoverage: OBJ, assetSpecGaps: OBJ, imageQuality: OBJ }),
   },
   {
     name: 'ingest_image',
-    description: 'Decodes a bounded base64 PNG (<= 16 MiB, <= 4096x4096), runs Pixel Forge Oklab+Bayer4 baking (sprite/wall_pair/prop_emissive/portrait/tileset), and commits atomically in 1 Undo step.',
+    description: 'Decodes a bounded base64 PNG (<= 16 MiB, <= 4096x4096), enforces Anti-Slop origin policy & AssetQualityOracle gate, runs Pixel Forge Oklab+Bayer4 baking OR 1:1 lossless human spritesheet slicing (with numbered contact sheet image block), optionally upgrades assetSpec.slots[slotId], and commits atomically in 1 Undo step.',
     annotations: rw('Ingest External Image'),
     inputSchema: {
       type: 'object',
       required: ['pngBase64'],
       properties: {
         pngBase64: STR, id: STR, name: STR,
+        mode: { type: 'string', enum: ['forge', 'human_lossless_sheet'] },
+        origin: { type: 'string', enum: [...ECS_ASSET_ORIGINS] },
+        role: { type: 'string', enum: [...ECS_ASSET_ROLES] },
+        slotId: STR,
+        strictQuality: BOOL,
+        tags: STR_ARR,
         profile: { type: 'string', enum: [...VALID_IMAGE_PROFILES] },
         paletteId: { type: 'string', enum: [...VALID_FORGE_PALETTES] },
         targetWidth: { type: 'number', minimum: 8, maximum: 256 }, targetHeight: { type: 'number', minimum: 8, maximum: 256 },
         sheetCols: { type: 'number', minimum: 1, maximum: 16 }, sheetRows: { type: 'number', minimum: 1, maximum: 16 },
         registerPrefab: BOOL, prefabCategory: STR, tileLayer: { type: 'string', enum: [...VALID_TILE_LAYERS] },
+        tileWidth: { type: 'number', minimum: 8, maximum: 256 }, tileHeight: { type: 'number', minimum: 8, maximum: 256 },
+        margin: { type: 'number', minimum: 0 }, spacing: { type: 'number', minimum: 0 },
+        skipEmpty: BOOL, maxCells: { type: 'number', minimum: 1, maximum: 128 },
+        softGradeStrength: { type: 'number', minimum: 0, maximum: 0.55 },
+        cellTags: {
+          type: 'object',
+          additionalProperties: {
+            type: 'object',
+            properties: {
+              id: STR, name: STR, role: STR, tags: STR_ARR,
+              createTileLayer: { type: 'string', enum: [...VALID_TILE_LAYERS] },
+              solid: BOOL, createPrefab: BOOL,
+            },
+          },
+        },
+        returnContactSheet: BOOL,
       },
     },
-    outputSchema: okOut({ revision: NUM, createdSpriteIds: STR_ARR, warnings: STR_ARR }),
+    outputSchema: okOut({ revision: NUM, mode: STR, createdSpriteIds: STR_ARR, quality: OBJ, warnings: STR_ARR }),
   },
   {
     name: 'ingest_glb',

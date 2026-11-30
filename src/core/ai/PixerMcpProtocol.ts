@@ -1,6 +1,13 @@
 import { BUILTIN_SPRITE_GRIDS } from '../../assets/AtlasSpritesData.ts';
 import { buildCastleSprites } from '../../assets/sprites/CastleSprites.ts';
 import { buildHdMaterialSprites } from '../../assets/sprites/HdMaterialSprites.ts';
+import {
+  checkAssetOriginPolicy,
+  ECS_ASSET_ORIGINS,
+  ECS_ASSET_ROLES,
+  type AssetOrigin,
+  type AssetSlotRole,
+} from '../ecs/EcsAssetSpec.ts';
 import { ECS_AUDIO_BGM_KEYS, ECS_AUDIO_SFX_KEYS, ECS_AUDIO_TACTILE_KEYS, type EcsAudioChannel, type EcsAudioManifestDef } from '../ecs/EcsAudioSchema.ts';
 import { ECS_ATTACHABLE_COMPONENTS, ECS_COMMAND_CATALOG, EcsStudioSession, type EcsStudioCommand } from '../ecs/EcsStudioSession.ts';
 import { ECS_PROCEDURAL_SPRITE_PATTERNS, getEntityPrefabId, resolveEntityComponents, type EcsComponentBundle, type EcsProjectV2 } from '../ecs/EcsProjectSchema.ts';
@@ -9,7 +16,7 @@ import { ECS_VOXEL_SHAPES } from '../ecs/EcsVoxelVolume.ts';
 import { critiqueCutsceneAesthetics } from './EcsCinematicOracle.ts';
 import { runScriptedPlaytest, type EcsKeypointPlaytestPlan } from './EcsPlaytestVerifier.ts';
 import { analyzeActionReachability, analyzeWorldMap3DReachability, analyzeWorldMapReachability, observeSceneSemantics, renderRoomAscii, renderRoomSliceAscii, type ReachabilityOptions } from './EcsSpatialOracle.ts';
-import { buildGlbIngestCommands, buildImageIngestCommands } from './PixerMcpAssetFactoryTools.ts';
+import { buildGlbIngestCommands, buildImageIngestCommands, decodeBoundedBase64, resolveProjectPaletteHex } from './PixerMcpAssetFactoryTools.ts';
 import {
   buildMcpPromptResult, PIXER_MCP_PROMPTS, PIXER_MCP_PROTOCOL_VERSION, PIXER_MCP_RESOURCE_TEMPLATES,
   PIXER_MCP_RESOURCES, PIXER_MCP_SUPPORTED_VERSIONS, PIXER_MCP_TOOLS,
@@ -21,9 +28,9 @@ import {
   type PixerMcpProtocolVersion, type PixerMcpWorkbenchBridge,
 } from './PixerMcpCatalog.ts';
 import {
-  buildAssetPackInstallCommands, buildBuiltinStarterPack, buildInteropStudioCommands, detectJsonInteropFormat,
-  exportProjectAsAssetPack, parseLdtkProject, parseTiledMap, validateAssetPackManifest,
-  type BuiltinStarterPackGenre, type DecodedPngImage, type PixerAssetPackGenre,
+  auditSpriteImageQuality, buildAssetPackInstallCommands, buildBuiltinStarterPack, buildInteropStudioCommands,
+  decodePngRgba, detectJsonInteropFormat, exportProjectAsAssetPack, MAX_PNG_BYTES, parseLdtkProject, parseTiledMap,
+  validateAssetPackManifest, type AssetQualityReport, type BuiltinStarterPackGenre, type DecodedPngImage, type PixerAssetPackGenre,
 } from '../interop/index.ts';
 
 export {
@@ -517,7 +524,7 @@ export class PixerMcpSession {
     return makeToolError(`Invalid manage_audio_manifest action "${action}"`);
   }
 
-  private handleAuditAssets(): McpToolResult {
+  private handleAuditAssets(args: Record<string, unknown> = {}): McpToolResult {
     const proj = this.session.getProject();
     const validSprites = new Set<string>(getBuiltinSpriteIds());
     if (proj.customSprites) for (const id of Object.keys(proj.customSprites)) validSprites.add(id);
@@ -553,8 +560,67 @@ export class PixerMcpSession {
       return { bound: boundKeys.length, total: keys.length, boundKeys, missingKeys: keys.filter((k) => !boundKeys.includes(k)) };
     };
     const [sfx, bgm, tactile] = [cov(ECS_AUDIO_SFX_KEYS, audio?.sfx), cov(ECS_AUDIO_BGM_KEYS, audio?.bgm), cov(ECS_AUDIO_TACTILE_KEYS, audio?.tactile)];
+
+    const spec = proj.assetSpec;
+    const originBreakdown: Record<string, number> = {};
+    const placeholderSlots: Array<{ id: string; role: string; expectedOrigin?: string; linkedSpriteId?: string; suggestedPrompt: string }> = [];
+    let totalSlots = 0;
+    let verifiedSlots = 0;
+    if (spec) {
+      for (const slot of Object.values(spec.slots ?? {})) {
+        totalSlots++;
+        const origKey = slot.actualOrigin ?? 'unassigned';
+        originBreakdown[origKey] = (originBreakdown[origKey] ?? 0) + 1;
+        if (slot.status === 'verified') {
+          verifiedSlots++;
+        } else {
+          const w = slot.targetWidth ?? spec.tileSize;
+          const h = slot.targetHeight ?? spec.tileSize;
+          const suggestedPrompt = slot.promptHint?.trim() || `${spec.theme} ${slot.role} (${w}x${h}px${slot.expectedOrigin ? `, origin=${slot.expectedOrigin}` : ''}${spec.perspectiveHint ? `, ${spec.perspectiveHint}` : ''})`;
+          placeholderSlots.push({
+            id: slot.id, role: slot.role,
+            ...(slot.expectedOrigin ? { expectedOrigin: slot.expectedOrigin } : {}),
+            ...(slot.linkedSpriteId ? { linkedSpriteId: slot.linkedSpriteId } : {}),
+            suggestedPrompt,
+          });
+        }
+      }
+    }
+    const assetSpecGaps = {
+      hasSpec: Boolean(spec),
+      ...(spec?.theme ? { theme: spec.theme } : {}),
+      ...(spec?.paletteId ? { paletteId: spec.paletteId } : {}),
+      totalSlots, verifiedSlots, placeholderSlots, originBreakdown,
+    };
+
+    let imageQuality: AssetQualityReport | undefined;
+    let originPolicy: { ok: boolean; reason?: string } | undefined;
+    if (args.pngBase64 !== undefined) {
+      if (typeof args.pngBase64 !== 'string' || !args.pngBase64.trim()) return makeToolError('Expected non-empty "pngBase64" string');
+      const b64 = decodeBoundedBase64(args.pngBase64, MAX_PNG_BYTES, 'PNG');
+      if (!b64.ok) return makeToolError(b64.error);
+      let decoded: { width: number; height: number; rgba: Uint8Array };
+      try { decoded = decodePngRgba(b64.bytes); } catch (err) {
+        return makeToolError(err instanceof Error ? err.message : String(err));
+      }
+      const origin = typeof args.origin === 'string' && (ECS_ASSET_ORIGINS as readonly string[]).includes(args.origin)
+        ? (args.origin as AssetOrigin) : undefined;
+      const role = typeof args.role === 'string' && (ECS_ASSET_ROLES as readonly string[]).includes(args.role)
+        ? (args.role as AssetSlotRole) : undefined;
+      const sheetCols = typeof args.sheetCols === 'number' && Number.isFinite(args.sheetCols) ? Math.max(1, Math.min(64, Math.floor(args.sheetCols))) : 1;
+      const sheetRows = typeof args.sheetRows === 'number' && Number.isFinite(args.sheetRows) ? Math.max(1, Math.min(64, Math.floor(args.sheetRows))) : 1;
+      const opaqueRole = role === 'floor' || role === 'wall_top' || role === 'wall_side' || role === 'portrait' || role === 'backdrop';
+      const requireTransparency = typeof args.requireTransparency === 'boolean' ? args.requireTransparency : !opaqueRole;
+      const checkEdgeClipping = typeof args.checkEdgeClipping === 'boolean' ? args.checkEdgeClipping : requireTransparency;
+      const paletteHex = resolveProjectPaletteHex(typeof args.paletteId === 'string' ? args.paletteId : undefined, proj);
+      imageQuality = auditSpriteImageQuality(decoded.rgba, decoded.width, decoded.height, {
+        sheetCols, sheetRows, requireTransparency, checkEdgeClipping, paletteHex, origin, role,
+      });
+      originPolicy = checkAssetOriginPolicy({ origin, role, frameCount: sheetCols * sheetRows });
+    }
+
     return makeToolSuccess({
-      ok: brokenSpriteRefs.length === 0 && brokenModelRefs.length === 0,
+      ok: brokenSpriteRefs.length === 0 && brokenModelRefs.length === 0 && (imageQuality ? imageQuality.pass : true),
       revision: this.session.getRevision(),
       counts: {
         customSprites: Object.keys(proj.customSprites ?? {}).length, models3d: validModels.size,
@@ -563,6 +629,9 @@ export class PixerMcpSession {
       },
       brokenSpriteRefs, brokenModelRefs,
       audioCoverage: { hasBaseUrl: Boolean(audio?.baseUrl), sfx, bgm, tactile, totalBound: sfx.bound + bgm.bound + tactile.bound, totalSlots: sfx.total + bgm.total + tactile.total },
+      assetSpecGaps,
+      ...(imageQuality ? { imageQuality } : {}),
+      ...(originPolicy ? { originPolicy } : {}),
     });
   }
 
@@ -639,18 +708,29 @@ export class PixerMcpSession {
 
   private handleIngestImage(args: Record<string, unknown>): McpToolResult {
     const built = buildImageIngestCommands(this.session.getProject(), args);
-    if (!built.ok) return makeToolError(built.error);
+    if (!built.ok) return makeToolError(built.error, built.quality ? { quality: built.quality } : undefined);
     const res = this.session.dispatchBatch(built.commands, built.summary);
     if (!res.ok) return makeToolError(res.summary, res);
     this.notifyMutated();
-    return makeToolSuccess({
-      ok: true, revision: res.revision, summary: built.summary, createdSpriteIds: built.createdSpriteIds,
+    const payload = {
+      ok: true, mode: built.mode, revision: res.revision, summary: built.summary,
+      createdSpriteIds: built.createdSpriteIds,
       ...(built.animationIds.length > 0 ? { animationIds: built.animationIds } : {}),
       ...(built.prefabId ? { prefabId: built.prefabId } : {}),
+      ...(built.createdPrefabIds && built.createdPrefabIds.length > 0 ? { createdPrefabIds: built.createdPrefabIds } : {}),
       ...(built.tileId !== undefined ? { tileId: built.tileId } : {}),
       ...(built.tileIds && built.tileIds.length > 0 ? { tileIds: built.tileIds } : {}),
+      ...(built.createdTileIds && built.createdTileIds.length > 0 ? { createdTileIds: built.createdTileIds } : {}),
+      ...(built.cells ? { cells: built.cells } : {}),
+      ...(built.contactSheetBytes !== undefined ? { contactSheetBytes: built.contactSheetBytes } : {}),
+      ...(built.quality ? { quality: built.quality } : {}),
+      ...(built.upgradedSlotId ? { upgradedSlotId: built.upgradedSlotId } : {}),
       warnings: built.warnings,
-    });
+    };
+    const extraBlocks: McpContentBlock[] | undefined = built.contactSheetPngBase64
+      ? [{ type: 'image', data: built.contactSheetPngBase64, mimeType: 'image/png' }]
+      : undefined;
+    return makeToolSuccess(payload, extraBlocks);
   }
 
   private handleIngestGlb(args: Record<string, unknown>): McpToolResult {
@@ -718,7 +798,7 @@ export class PixerMcpSession {
       case 'critique_cutscene_aesthetics': return this.handleCritiqueCutscene(args);
       case 'run_playtest':
       case 'run_scripted_playtest': return this.handleRunPlaytest(args);
-      case 'audit_assets': return this.handleAuditAssets();
+      case 'audit_assets': return this.handleAuditAssets(args);
       case 'ingest_image':
       case 'ingest_external_image': return this.handleIngestImage(args);
       case 'ingest_glb':
