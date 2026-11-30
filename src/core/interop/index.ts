@@ -9,3 +9,5 @@ export * from './PixerAssetPack.ts';
 export * from './GlbMaterialExtractor.ts';
 export * from './GlbImporter.ts';
 export * from './BbmodelImporter.ts';
+export * from './AssetQualityOracle.ts';
+export * from './HumanPackImporter.ts';
