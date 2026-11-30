@@ -15,6 +15,13 @@ import { quantizeRgbaOklab, type PixelForgePaletteId } from './PixelForgeProcess
 
 export type PixerAssetPackGenre = 'horror' | 'visual_novel' | 'dungeon' | 'scifi' | 'universal';
 export type BuiltinStarterPackGenre = 'horror' | 'visual_novel' | 'dungeon';
+export type PixerAssetPackOrigin = 'human_cc0' | 'human_custom' | 'procedural' | 'ai_static';
+
+export interface PixerAssetPackSemanticEntry {
+  role: string;
+  tags?: string[];
+  origin?: string;
+}
 
 export interface PixerAssetPackPortraitMeta {
   spriteId: string;
@@ -28,6 +35,8 @@ export interface PixerAssetPackManifest {
   name: string;
   genre: PixerAssetPackGenre;
   description?: string;
+  origin?: PixerAssetPackOrigin;
+  semanticIndex?: Record<string, PixerAssetPackSemanticEntry>;
   tileSize: number;
   paletteId?: PixelForgePaletteId;
   palette?: string[];
@@ -75,6 +84,7 @@ export const BUILTIN_STARTER_PACK_SUMMARIES: readonly PixerAssetPackSummary[] = 
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{2,47}$/;
 const VALID_GENRES: ReadonlySet<string> = new Set(['horror', 'visual_novel', 'dungeon', 'scifi', 'universal']);
+const VALID_ORIGINS: ReadonlySet<string> = new Set(['human_cc0', 'human_custom', 'procedural', 'ai_static']);
 
 /**
  * Validates an untrusted JSON object as a `PixerAssetPackManifest` (schemaVersion 1).
@@ -124,6 +134,30 @@ export function validateAssetPackManifest(
     } else {
       for (let i = 0; i < p.cutscenes.length; i++) {
         errors.push(...validateCutsceneDef(p.cutscenes[i], `cutscenes[${i}]`));
+      }
+    }
+  }
+  if (p.origin !== undefined && (typeof p.origin !== 'string' || !VALID_ORIGINS.has(p.origin))) {
+    errors.push(`origin '${String(p.origin)}' must be one of human_cc0, human_custom, procedural, ai_static`);
+  }
+  if (p.semanticIndex !== undefined) {
+    if (typeof p.semanticIndex !== 'object' || p.semanticIndex === null || Array.isArray(p.semanticIndex)) {
+      errors.push('semanticIndex must be a record map when provided');
+    } else {
+      for (const [key, entry] of Object.entries(p.semanticIndex)) {
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+          errors.push(`semanticIndex.${key} must be an object`);
+          continue;
+        }
+        if (typeof entry.role !== 'string' || entry.role.trim().length === 0) {
+          errors.push(`semanticIndex.${key}.role must be a non-empty string`);
+        }
+        if (entry.tags !== undefined && (!Array.isArray(entry.tags) || !entry.tags.every((t) => typeof t === 'string'))) {
+          errors.push(`semanticIndex.${key}.tags must be a string array when provided`);
+        }
+        if (entry.origin !== undefined && (typeof entry.origin !== 'string' || entry.origin.trim().length === 0)) {
+          errors.push(`semanticIndex.${key}.origin must be a non-empty string when provided`);
+        }
       }
     }
   }
@@ -211,7 +245,14 @@ export function buildAssetPackInstallCommands(
  */
 export function exportProjectAsAssetPack(
   project: EcsProjectV2,
-  opts: { id?: string; name?: string; genre?: PixerAssetPackGenre; description?: string } = {},
+  opts: {
+    id?: string;
+    name?: string;
+    genre?: PixerAssetPackGenre;
+    description?: string;
+    origin?: PixerAssetPackOrigin;
+    semanticIndex?: Record<string, PixerAssetPackSemanticEntry>;
+  } = {},
 ): PixerAssetPackManifest {
   const rawSlug = sanitizeInteropId(opts.id || project.meta.id, 'pixer-pack', 44).replace(/_/g, '-');
   const slug = SLUG_RE.test(rawSlug) ? rawSlug : 'pixer-custom-pack';
@@ -227,6 +268,10 @@ export function exportProjectAsAssetPack(
     name: (opts.name || `${project.meta.title} 資產包`).trim(),
     genre: opts.genre ?? 'universal',
     description: opts.description ?? project.meta.subtitle,
+    ...(opts.origin ? { origin: opts.origin } : {}),
+    ...(opts.semanticIndex && Object.keys(opts.semanticIndex).length > 0
+      ? { semanticIndex: { ...opts.semanticIndex } }
+      : {}),
     tileSize: project.worldMap?.tileSize ?? 32,
     atmospherePreset: { ...project.atmosphere },
     sprites,
