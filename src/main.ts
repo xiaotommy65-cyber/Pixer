@@ -214,6 +214,18 @@ export function createApp(): AppHandle | null {
     onSyncProjectSprites: (proj) => syncProjectSpritesToSharedAtlas(proj),
   });
 
+  let liveBridgeClient: { destroy(): void } | null = null;
+  if (import.meta.env.DEV) {
+    void import('./ui/PixerLiveBridgeClient.ts').then(({ PixerLiveBridgeClient }) => {
+      if (destroyed) return;
+      liveBridgeClient = new PixerLiveBridgeClient({
+        ecsSession,
+        getWorkbenchApi: () => ecsWorkbench?.getAgentWorkbenchApi() ?? null,
+        onProjectMutated: (proj) => syncProjectSpritesToSharedAtlas(proj),
+      });
+    });
+  }
+
   const orientationCtrl = createHandheldOrientationController({
     shell,
     landscapeBtn,
@@ -949,6 +961,8 @@ export function createApp(): AppHandle | null {
       cancelAnimationFrame(rafId);
       ac.abort();
       nativeBridge.destroy();
+      liveBridgeClient?.destroy();
+      liveBridgeClient = null;
       disposeTactileFeedback();
       disposeHapticSink();
       irisWipe.destroy();
