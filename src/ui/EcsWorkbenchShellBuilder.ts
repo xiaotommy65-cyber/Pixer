@@ -60,6 +60,7 @@ export interface EcsWorkbenchShellCallbacks {
   onOpenExternalImport: () => void;
   onOpenModelAtelier: () => void;
   onOpenAudioBank: () => void;
+  onOpenAssetSpec: () => void;
   onOpenClassicWorkshop: () => void;
   onSelectBuiltinProject: (project: EcsProjectV2) => void;
   onSelectLeftTab: (tab: WorkbenchLeftTab) => void;
@@ -145,13 +146,21 @@ export function buildEcsWorkbenchShell(cb: EcsWorkbenchShellCallbacks): EcsWorkb
   audioBtn.title = '編輯專案外部音訊清單（SFX / BGM / Tactile）並試聽';
   audioBtn.addEventListener('click', cb.onOpenAudioBank, { signal });
 
+  const assetSpecBtn = document.createElement('button');
+  assetSpecBtn.type = 'button';
+  assetSpecBtn.className = 'p7-btn p7-btn-xs';
+  assetSpecBtn.dataset.testid = 'open-asset-spec';
+  assetSpecBtn.textContent = '資產規格';
+  assetSpecBtn.title = '開啟風格聖經、缺口追蹤與人類像素圖集 1:1 無損切片器';
+  assetSpecBtn.addEventListener('click', cb.onOpenAssetSpec, { signal });
+
   const classicBtn = document.createElement('button');
   classicBtn.type = 'button';
   classicBtn.className = 'p7-btn p7-btn-xs';
   classicBtn.textContent = '像素畫室';
   classicBtn.title = '開啟經典像素畫室與積木正交工坊';
   classicBtn.addEventListener('click', cb.onOpenClassicWorkshop, { signal });
-  headBtns.append(importBtn, modelBtn, audioBtn, classicBtn);
+  headBtns.append(importBtn, modelBtn, audioBtn, assetSpecBtn, classicBtn);
   leftHeadRow.append(leftTitle, headBtns);
 
   const projectSelectEl = document.createElement('select');

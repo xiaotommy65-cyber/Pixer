@@ -24,6 +24,7 @@ export default defineConfig(() => {
               { name: 'event-graph', test: /src\/ui\/EventGraphEditorView/ },
               { name: 'cloud-publish', test: /src\/ui\/CloudPublishModalView/ },
               { name: 'audio-bank', test: /src\/ui\/EcsWorkbenchAudioBankPanel/ },
+              { name: 'asset-spec', test: /src\/ui\/EcsWorkbenchAssetSpecPanel/ },
               {
                 name: 'ecs-workbench',
                 test: /src\/ui\/(EcsWorkbench[A-Za-z]*|EcsWorldRulesInspectorPanel|EcsMapDesignerPanel)/,

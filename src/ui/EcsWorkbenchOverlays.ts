@@ -12,6 +12,7 @@ export interface WorkbenchOverlaysDeps {
   onToggleQuadView: () => void;
   onOpenModelAtelier: () => void;
   onOpenAudioBank?: () => void;
+  onOpenAssetSpec?: () => void;
   onOpenClassicWorkshop: () => void;
   onTogglePlayPause: () => void;
   onToggleSidePanes: () => void;
@@ -217,6 +218,11 @@ export class EcsWorkbenchOverlays {
     if (this.deps.onOpenAudioBank) {
       push('指令', '開啟外部音訊庫', 'Audio Bank SFX/BGM/Tactile', 'audio bank sound sfx bgm', () =>
         this.deps.onOpenAudioBank?.(),
+      );
+    }
+    if (this.deps.onOpenAssetSpec) {
+      push('指令', '開啟資產規格與人類圖集切片 (Asset Bible)', 'Asset Spec / Human Sheet Slicer', 'asset spec bible human sheet slicer greybox', () =>
+        this.deps.onOpenAssetSpec?.(),
       );
     }
     push('指令', '開啟像素畫室', 'Sprite Atelier 畫室', 'sprite pixel', () => this.deps.onOpenClassicWorkshop());

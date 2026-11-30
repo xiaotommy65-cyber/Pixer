@@ -60,6 +60,7 @@ import { buildSpawnModel3DCommand, EcsWorkbenchDropRouter } from './EcsWorkbench
 import { EcsWorkbenchViewportHud } from './EcsWorkbenchViewportHud.ts';
 import { EcsWorldRulesInspectorPanel } from './EcsWorldRulesInspectorPanel.ts';
 import type { CloudPublishModalView } from './CloudPublishModalView.ts';
+import type { EcsWorkbenchAssetSpecPanel } from './EcsWorkbenchAssetSpecPanel.ts';
 import type { EcsWorkbenchAudioBankPanel } from './EcsWorkbenchAudioBankPanel.ts';
 import type { EventGraphEditorView } from './EventGraphEditorView.ts';
 import type { ExternalImportModalView } from './ExternalImportModalView.ts';
@@ -107,6 +108,8 @@ export class EcsWorkbenchView {
   private modelAtelierLoadPromise: Promise<ModelAtelierModalView | null> | null = null;
   private audioBankPanel: EcsWorkbenchAudioBankPanel | null = null;
   private audioBankLoadPromise: Promise<EcsWorkbenchAudioBankPanel | null> | null = null;
+  private assetSpecPanel: EcsWorkbenchAssetSpecPanel | null = null;
+  private assetSpecLoadPromise: Promise<EcsWorkbenchAssetSpecPanel | null> | null = null;
   private readonly worldRulesPanel: EcsWorldRulesInspectorPanel;
   private readonly agentWorkbenchApi: PixelAtelierWorkbenchAgentApi;
   private prefs: WorkbenchPreferences;
@@ -174,6 +177,7 @@ export class EcsWorkbenchView {
       onOpenExternalImport: () => { void this.openExternalImportModal(); },
       onOpenModelAtelier: () => { void this.openModelAtelierModal(); },
       onOpenAudioBank: () => { void this.openAudioBankModal(); },
+      onOpenAssetSpec: () => { void this.openAssetSpecModal(); },
       onOpenClassicWorkshop: () => this.callbacks.onOpenClassicWorkshop(),
       onSelectBuiltinProject: (project) => {
         this.lastDiagReport = null;
@@ -381,6 +385,7 @@ export class EcsWorkbenchView {
       onToggleQuadView: () => this.previewRuntime.selectCamera3DView('quad'),
       onOpenModelAtelier: () => { void this.openModelAtelierModal(); },
       onOpenAudioBank: () => { void this.openAudioBankModal(); },
+      onOpenAssetSpec: () => { void this.openAssetSpecModal(); },
       onOpenClassicWorkshop: () => this.callbacks.onOpenClassicWorkshop(),
       onTogglePlayPause: () => this.previewRuntime.setSimRunning(!this.previewRuntime.isSimRunning()),
       onToggleSidePanes: () => this.toggleBothSidePanes(),
@@ -518,7 +523,7 @@ export class EcsWorkbenchView {
         this.externalImportModal?.isOpen() ||
         this.cloudPublishModal?.isOpen() ||
         this.modelAtelierModal?.isOpen() ||
-        this.audioBankPanel?.isOpen(),
+        this.audioBankPanel?.isOpen() || this.assetSpecPanel?.isOpen(),
     );
   }
 
@@ -529,6 +534,7 @@ export class EcsWorkbenchView {
       this.host.loadAudioManifest(proj.audioManifest);
     }
     if (this.audioBankPanel?.isOpen()) this.audioBankPanel.syncFromSession();
+    if (this.assetSpecPanel?.isOpen()) this.assetSpecPanel.syncFromSession();
   }
 
   private syncProjectCustomSprites(proj: EcsProjectV2): void {
@@ -936,21 +942,29 @@ export class EcsWorkbenchView {
   public async openAudioBankModal(notice?: string): Promise<void> {
     if (this.destroyed) return;
     if (!this.audioBankPanel) {
-      this.audioBankLoadPromise ??= import('./EcsWorkbenchAudioBankPanel.ts')
-        .then(({ EcsWorkbenchAudioBankPanel }) => {
-          this.audioBankPanel = this.mountModalOrDestroy(
-            new EcsWorkbenchAudioBankPanel({
-              session: this.session,
-              host: this.host,
-              onStatusMessage: (msg) => { this.dom.statusLeftEl.textContent = msg; },
-            }),
-          );
-          return this.audioBankPanel;
-        })
-        .finally(() => { this.audioBankLoadPromise = null; });
+      this.audioBankLoadPromise ??= import('./EcsWorkbenchAudioBankPanel.ts').then(({ EcsWorkbenchAudioBankPanel }) =>
+        (this.audioBankPanel = this.mountModalOrDestroy(new EcsWorkbenchAudioBankPanel({
+          session: this.session, host: this.host,
+          onStatusMessage: (msg) => { this.dom.statusLeftEl.textContent = msg; },
+        }))),
+      ).finally(() => { this.audioBankLoadPromise = null; });
       await this.audioBankLoadPromise;
     }
-    if (!this.destroyed && this.audioBankPanel) this.audioBankPanel.open(notice);
+    if (!this.destroyed) this.audioBankPanel?.open(notice);
+  }
+
+  public async openAssetSpecModal(): Promise<void> {
+    if (this.destroyed) return;
+    if (!this.assetSpecPanel) {
+      this.assetSpecLoadPromise ??= import('./EcsWorkbenchAssetSpecPanel.ts').then(({ EcsWorkbenchAssetSpecPanel }) =>
+        (this.assetSpecPanel = this.mountModalOrDestroy(new EcsWorkbenchAssetSpecPanel({
+          session: this.session, onAtlasMutated: () => this.syncCommittedAtlas(this.session.getProject()),
+          onStatusMessage: (msg) => { this.dom.statusLeftEl.textContent = msg; },
+        }))),
+      ).finally(() => { this.assetSpecLoadPromise = null; });
+      await this.assetSpecLoadPromise;
+    }
+    this.assetSpecPanel?.open();
   }
 
   public async openCloudPublishModal(): Promise<void> {
@@ -1088,6 +1102,7 @@ export class EcsWorkbenchView {
     this.cloudPublishModal?.destroy(); this.cloudPublishModal = null;
     this.modelAtelierModal?.destroy(); this.modelAtelierModal = null;
     this.audioBankPanel?.destroy(); this.audioBankPanel = null;
+    this.assetSpecPanel?.destroy(); this.assetSpecPanel = null;
     this.eventGraphView?.destroy(); this.eventGraphView = null;
     this.previewGpu.dispose();
     this.modalPortalEl.remove();

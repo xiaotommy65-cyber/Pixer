@@ -873,3 +873,162 @@
   font-size: 12px;
   color: var(--p7-text-muted);
 }
+
+/* ==================== Wave 9B Asset Bible & Human Sheet Slicer Modal ==================== */
+.p7-aspec-dialog {
+  width: min(860px, 100%);
+}
+
+.p7-aspec-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.p7-aspec-pane[hidden] {
+  display: none;
+}
+
+.p7-aspec-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1.4fr) 104px;
+  gap: 8px;
+}
+
+.p7-aspec-sheet-grid {
+  display: grid;
+  grid-template-columns: 112px 112px minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+}
+
+.p7-aspec-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.p7-aspec-progress {
+  gap: 8px;
+}
+
+.p7-aspec-prog-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--p7-text);
+}
+
+.p7-aspec-prog-pct {
+  font-size: 11px;
+  color: var(--p7-accent);
+}
+
+.p7-aspec-bar-track {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--p7-bg);
+  border: 1px solid var(--p7-hairline);
+  overflow: hidden;
+}
+
+.p7-aspec-bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--p7-accent), #34d399);
+  transition: width 160ms ease;
+}
+
+.p7-aspec-add-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.9fr) minmax(0, 1.1fr) auto;
+  gap: 6px;
+  align-items: center;
+}
+
+.p7-aspec-slot-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.p7-aspec-slot-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--p7-bg);
+  border: 1px solid var(--p7-hairline);
+  font-size: 11px;
+}
+
+.p7-aspec-slot-id {
+  font-weight: 700;
+  color: var(--p7-text);
+  min-width: 120px;
+}
+
+.p7-aspec-role {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(148, 163, 184, 0.16);
+  color: var(--p7-text-muted);
+}
+
+.p7-aspec-pill {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.p7-aspec-pill.is-placeholder {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fde68a;
+}
+
+.p7-aspec-pill.is-generated {
+  background: rgba(56, 189, 248, 0.18);
+  color: #bae6fd;
+}
+
+.p7-aspec-pill.is-verified {
+  background: rgba(16, 185, 129, 0.2);
+  color: #a7f3d0;
+}
+
+.p7-aspec-origin {
+  margin-left: auto;
+  color: var(--p7-text-muted);
+  font-size: 10px;
+}
+
+.p7-aspec-grade-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.p7-aspec-grade-label {
+  font-size: 11px;
+  color: var(--p7-text-muted);
+}
+
+.p7-aspec-meta {
+  font-size: 11px;
+  color: var(--p7-text-muted);
+}
+
+.p7-aspec-contact-img {
+  max-width: 100%;
+  max-height: 280px;
+  object-fit: contain;
+  align-self: flex-start;
+  border-radius: 6px;
+  border: 1px solid var(--p7-border);
+  background: #111827;
+  image-rendering: pixelated;
+}
