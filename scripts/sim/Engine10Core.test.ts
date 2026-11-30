@@ -356,9 +356,10 @@ test('Phase 5 Cinematic Director & Aesthetic Oracle: Auteur DSL, Toric Two-Shot,
   // 2. Verify MCP tools/list discovery and run the FilmFlow Headless Scout + 5-Axis Mathematical Cinematography Critic Oracle via MCP
   const listRes = mcp.handleRequest({ jsonrpc: '2.0', id: 99, method: 'tools/list' });
   const listedTools = (listRes?.result as { tools?: Array<{ name: string }> } | undefined)?.tools ?? [];
+  assert.equal(listedTools.length, 16);
   assert.ok(
-    listedTools.some((t) => t.name === 'critique_cutscene_aesthetics'),
-    'tools/list must advertise critique_cutscene_aesthetics for Antigravity/MCP clients',
+    listedTools.some((t) => t.name === 'critique_cutscene'),
+    'tools/list must advertise critique_cutscene for Antigravity/MCP clients',
   );
 
   const critiqueRes = mcp.invokeTool('critique_cutscene_aesthetics', {

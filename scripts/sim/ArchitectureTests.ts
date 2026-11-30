@@ -206,6 +206,9 @@ export function testArchitectureBoundariesAndLifecycle(): void {
     'ConsoleSpatialController.ts',
     'InteropWorkerClient.ts',
     'ModelAtelierModalView.ts',
+    'EcsWorkbenchAudioBankPanel.ts',
+    'EcsWorkbenchAssetSpecPanel.ts',
+    'EcsWorkbenchDropRouter.ts',
   ];
   for (const viewFile of newUiViews) {
     const viewSrc = fs.readFileSync(path.join(rootDir, 'src/ui', viewFile), 'utf8');
@@ -223,6 +226,9 @@ export function testArchitectureBoundariesAndLifecycle(): void {
     'EcsWorkbenchMapCanvasController.ts',
     'ConsoleSpatialController.ts',
     'ModelAtelierModalView.ts',
+    'EcsWorkbenchAudioBankPanel.ts',
+    'EcsWorkbenchAssetSpecPanel.ts',
+    'EcsWorkbenchDropRouter.ts',
   ]) {
     const ovSrc = fs.readFileSync(path.join(rootDir, 'src/ui', overlayFile), 'utf8');
     check(

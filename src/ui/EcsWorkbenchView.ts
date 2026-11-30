@@ -56,9 +56,12 @@ import {
   type WorkbenchCenterMode,
   type WorkbenchLeftTab,
 } from './EcsWorkbenchShellBuilder.ts';
+import { buildSpawnModel3DCommand, EcsWorkbenchDropRouter } from './EcsWorkbenchDropRouter.ts';
 import { EcsWorkbenchViewportHud } from './EcsWorkbenchViewportHud.ts';
 import { EcsWorldRulesInspectorPanel } from './EcsWorldRulesInspectorPanel.ts';
 import type { CloudPublishModalView } from './CloudPublishModalView.ts';
+import type { EcsWorkbenchAssetSpecPanel } from './EcsWorkbenchAssetSpecPanel.ts';
+import type { EcsWorkbenchAudioBankPanel } from './EcsWorkbenchAudioBankPanel.ts';
 import type { EventGraphEditorView } from './EventGraphEditorView.ts';
 import type { ExternalImportModalView } from './ExternalImportModalView.ts';
 import type { ModelAtelierModalView } from './ModelAtelierModalView.ts';
@@ -93,6 +96,7 @@ export class EcsWorkbenchView {
   private readonly modalPortalEl: HTMLDivElement;
   private readonly viewportHud: EcsWorkbenchViewportHud;
   private readonly workbenchOverlays: EcsWorkbenchOverlays;
+  private readonly dropRouter: EcsWorkbenchDropRouter;
   private readonly eventGraphSlotEl: HTMLDivElement;
   private eventGraphView: EventGraphEditorView | null = null;
   private eventGraphLoadPromise: Promise<EventGraphEditorView | null> | null = null;
@@ -102,9 +106,14 @@ export class EcsWorkbenchView {
   private cloudPublishLoadPromise: Promise<CloudPublishModalView | null> | null = null;
   private modelAtelierModal: ModelAtelierModalView | null = null;
   private modelAtelierLoadPromise: Promise<ModelAtelierModalView | null> | null = null;
+  private audioBankPanel: EcsWorkbenchAudioBankPanel | null = null;
+  private audioBankLoadPromise: Promise<EcsWorkbenchAudioBankPanel | null> | null = null;
+  private assetSpecPanel: EcsWorkbenchAssetSpecPanel | null = null;
+  private assetSpecLoadPromise: Promise<EcsWorkbenchAssetSpecPanel | null> | null = null;
   private readonly worldRulesPanel: EcsWorldRulesInspectorPanel;
   private readonly agentWorkbenchApi: PixelAtelierWorkbenchAgentApi;
   private prefs: WorkbenchPreferences;
+  private lastAudioManifestJson = '';
 
   private leftTab: WorkbenchLeftTab = 'map';
   private centerMode: WorkbenchCenterMode = 'viewport';
@@ -133,11 +142,8 @@ export class EcsWorkbenchView {
     this.callbacks = callbacks;
 
     const initialProj = session.getProject();
-    this.syncedCustomSpriteIds = syncProjectCustomSpritesToAtlas(
-      this.atlas,
-      initialProj,
-      this.syncedCustomSpriteIds,
-    );
+    this.syncedCustomSpriteIds = syncProjectCustomSpritesToAtlas(this.atlas, initialProj, this.syncedCustomSpriteIds);
+    this.syncProjectAudioManifest(initialProj, true);
     this.lastLoadedProjectId = initialProj.meta.id;
     this.selectedEntityId = initialProj.entities[0]?.id ?? null;
     this.selectedEntityIds = this.selectedEntityId ? [this.selectedEntityId] : [];
@@ -170,6 +176,8 @@ export class EcsWorkbenchView {
       signal,
       onOpenExternalImport: () => { void this.openExternalImportModal(); },
       onOpenModelAtelier: () => { void this.openModelAtelierModal(); },
+      onOpenAudioBank: () => { void this.openAudioBankModal(); },
+      onOpenAssetSpec: () => { void this.openAssetSpecModal(); },
       onOpenClassicWorkshop: () => this.callbacks.onOpenClassicWorkshop(),
       onSelectBuiltinProject: (project) => {
         this.lastDiagReport = null;
@@ -267,13 +275,7 @@ export class EcsWorkbenchView {
         getSelectedEntityIds: () => this.selectedEntityIds,
         onSelectionChange: (ids) => this.setSelectedEntityIds(ids),
         isVisible: () => this.visible,
-        isModalOpen: () =>
-          Boolean(
-            this.workbenchOverlays?.isOpen() ||
-              this.externalImportModal?.isOpen() ||
-              this.cloudPublishModal?.isOpen() ||
-              this.modelAtelierModal?.isOpen(),
-          ),
+        isModalOpen: () => this.isAnyModalOpen(),
         getCenterMode: () => this.centerMode,
         setCenterMode: (mode) => this.setCenterMode(mode),
         onToolShortcutMutated: () => {
@@ -382,6 +384,8 @@ export class EcsWorkbenchView {
       },
       onToggleQuadView: () => this.previewRuntime.selectCamera3DView('quad'),
       onOpenModelAtelier: () => { void this.openModelAtelierModal(); },
+      onOpenAudioBank: () => { void this.openAudioBankModal(); },
+      onOpenAssetSpec: () => { void this.openAssetSpecModal(); },
       onOpenClassicWorkshop: () => this.callbacks.onOpenClassicWorkshop(),
       onTogglePlayPause: () => this.previewRuntime.setSimRunning(!this.previewRuntime.isSimRunning()),
       onToggleSidePanes: () => this.toggleBothSidePanes(),
@@ -389,6 +393,20 @@ export class EcsWorkbenchView {
       onRunDiagnostics: () => { this.lastDiagReport = runWorkbenchSpatialDiagnostics(this.session); this.renderRightPanel(); },
     });
     this.modalPortalEl.appendChild(this.workbenchOverlays.element);
+
+    this.dropRouter = new EcsWorkbenchDropRouter({
+      dropTargetEl: this.dom.rootEl,
+      overlayHostEl: this.dom.centerPaneEl,
+      isActive: () => this.visible && !this.destroyed && !this.isAnyModalOpen(),
+      getProject: () => this.session.getProject(),
+      getActiveRoomId: () => this.runtime.getActiveRoomId(),
+      getDefaultSprite: () => collectProjectSpriteOptions(this.session.getProject())[0]?.id ?? 'brick',
+      onCommitBatch: (cmds, summary, selectEntityId) =>
+        this.handleAtomicAssetCommands(cmds, summary, undefined, selectEntityId),
+      onOpenExternalImport: (files, tab) => { void this.openExternalImportModal(files, tab); },
+      onOpenAudioBank: (notice) => { void this.openAudioBankModal(notice); },
+      onStatus: (msg) => { this.dom.statusLeftEl.textContent = msg; },
+    });
 
     this.agentWorkbenchApi = createWorkbenchAgentApi({
       session: this.session,
@@ -409,6 +427,7 @@ export class EcsWorkbenchView {
       const sameProject = proj.meta.id === this.lastLoadedProjectId;
       this.lastLoadedProjectId = proj.meta.id;
       this.syncProjectCustomSprites(proj);
+      this.syncProjectAudioManifest(proj, !sameProject);
       this.runtime.reloadProject(proj, sameProject);
       let emptySelectionNotice: string | null = null;
       if (!sameProject) {
@@ -498,12 +517,28 @@ export class EcsWorkbenchView {
     this.renderAllPanels();
   }
 
-  private syncProjectCustomSprites(proj: EcsProjectV2): void {
-    this.syncedCustomSpriteIds = syncProjectCustomSpritesToAtlas(
-      this.atlas,
-      proj,
-      this.syncedCustomSpriteIds,
+  private isAnyModalOpen(): boolean {
+    return Boolean(
+      this.workbenchOverlays?.isOpen() ||
+        this.externalImportModal?.isOpen() ||
+        this.cloudPublishModal?.isOpen() ||
+        this.modelAtelierModal?.isOpen() ||
+        this.audioBankPanel?.isOpen() || this.assetSpecPanel?.isOpen(),
     );
+  }
+
+  private syncProjectAudioManifest(proj: EcsProjectV2, force = false): void {
+    const key = JSON.stringify(proj.audioManifest ?? null);
+    if (force || key !== this.lastAudioManifestJson) {
+      this.lastAudioManifestJson = key;
+      this.host.loadAudioManifest(proj.audioManifest);
+    }
+    if (this.audioBankPanel?.isOpen()) this.audioBankPanel.syncFromSession();
+    if (this.assetSpecPanel?.isOpen()) this.assetSpecPanel.syncFromSession();
+  }
+
+  private syncProjectCustomSprites(proj: EcsProjectV2): void {
+    this.syncedCustomSpriteIds = syncProjectCustomSpritesToAtlas(this.atlas, proj, this.syncedCustomSpriteIds);
     this.previewGpu.syncAtlasIfDirty();
     this.callbacks.onAtlasMutated();
   }
@@ -540,31 +575,27 @@ export class EcsWorkbenchView {
       this.previewRuntime.syncViewportSize(this.session.getProject());
       this.previewGpu.syncAtlasToGpu();
       this.previewRuntime.markDirty();
-      if (this.visible) {
+      if (!this.visible) return;
+      this.previewRuntime.renderPreviewNow();
+      requestAnimationFrame(() => {
+        if (this.destroyed || !this.visible) return;
+        this.previewRuntime.markDirty();
         this.previewRuntime.renderPreviewNow();
-        requestAnimationFrame(() => {
-          if (this.destroyed || !this.visible) return;
-          this.previewRuntime.markDirty();
-          this.previewRuntime.renderPreviewNow();
-        });
-      }
+      });
     });
   }
 
   public setVisible(visible: boolean): void {
     this.visible = visible;
     this.element.classList.toggle('panel-hidden', !visible);
-    if (visible) {
-      this.previewRuntime.markDirty();
-      this.ensurePreviewGpuInit();
-      this.previewGpu.syncAtlasToGpu();
-      this.renderAllPanels();
-    }
+    if (!visible) return;
+    this.previewRuntime.markDirty();
+    this.ensurePreviewGpuInit();
+    this.previewGpu.syncAtlasToGpu();
+    this.renderAllPanels();
   }
 
-  public isVisible(): boolean {
-    return this.visible;
-  }
+  public isVisible(): boolean { return this.visible; }
 
   public setLeftTab(tab: WorkbenchLeftTab): void {
     this.leftTab = tab;
@@ -579,22 +610,15 @@ export class EcsWorkbenchView {
   private async ensureEventGraphView(): Promise<EventGraphEditorView | null> {
     if (this.destroyed) return null;
     if (this.eventGraphView) return this.eventGraphView;
-    if (!this.eventGraphLoadPromise) {
-      this.eventGraphLoadPromise = import('./EventGraphEditorView.ts')
-        .then(({ EventGraphEditorView }) => {
-          const view = new EventGraphEditorView(this.session);
-          if (this.destroyed) {
-            view.destroy();
-            return null;
-          }
-          this.eventGraphView = view;
-          this.eventGraphSlotEl.appendChild(view.element);
-          return view;
-        })
-        .finally(() => {
-          this.eventGraphLoadPromise = null;
-        });
-    }
+    this.eventGraphLoadPromise ??= import('./EventGraphEditorView.ts')
+      .then(({ EventGraphEditorView }) => {
+        const view = new EventGraphEditorView(this.session);
+        if (this.destroyed) { view.destroy(); return null; }
+        this.eventGraphView = view;
+        this.eventGraphSlotEl.appendChild(view.element);
+        return view;
+      })
+      .finally(() => { this.eventGraphLoadPromise = null; });
     return this.eventGraphLoadPromise;
   }
 
@@ -607,35 +631,27 @@ export class EcsWorkbenchView {
     this.viewportHud.sync();
     if (mode === 'viewport') {
       this.previewRuntime.markDirty();
-    } else if (mode === 'event_graph') {
-      if (this.eventGraphView) {
-        this.eventGraphView.syncProject(this.session.getProject(), focusScriptId);
-        this.eventGraphView.updateLiveTrace(this.runtime.vm);
-      } else {
-        void this.ensureEventGraphView().then((view) => {
-          if (!view || this.destroyed || this.centerMode !== 'event_graph') return;
-          view.syncProject(this.session.getProject(), focusScriptId);
-          view.updateLiveTrace(this.runtime.vm);
-        });
-      }
+    } else if (this.eventGraphView) {
+      this.eventGraphView.syncProject(this.session.getProject(), focusScriptId);
+      this.eventGraphView.updateLiveTrace(this.runtime.vm);
+    } else {
+      void this.ensureEventGraphView().then((view) => {
+        if (!view || this.destroyed || this.centerMode !== 'event_graph') return;
+        view.syncProject(this.session.getProject(), focusScriptId);
+        view.updateLiveTrace(this.runtime.vm);
+      });
     }
   }
 
-  public getPreviewCanvas(): HTMLCanvasElement {
-    return this.dom.previewCanvas;
-  }
+  public getPreviewCanvas(): HTMLCanvasElement { return this.dom.previewCanvas; }
 
   public syncAtlasToPreview(): void {
     this.previewGpu.syncAtlasToGpu();
     this.previewRuntime.markDirty();
-    if (this.leftTab === 'atlas') {
-      this.renderLeftPanel();
-    }
+    if (this.leftTab === 'atlas') this.renderLeftPanel();
   }
 
-  public tick(dt: number): void {
-    this.previewRuntime.tick(dt);
-  }
+  public tick(dt: number): void { this.previewRuntime.tick(dt); }
 
   private renderAllPanels(): void {
     const proj = this.session.getProject();
@@ -688,53 +704,35 @@ export class EcsWorkbenchView {
     this.dom.leftContentEl.textContent = '';
     const proj = this.session.getProject();
     if (this.leftTab === 'map') {
-      renderMapDesignerPane(
-        this.dom.leftContentEl,
-        proj,
-        this.session,
-        this.atlas,
-        this.runtime.getActiveRoomId(),
-        this.mapState,
-        {
-          onStateChange: () => {
-            if (
-              this.mapState.snapStep !== this.prefs.snapStep ||
-              this.mapState.sliceCutawayMode !== this.prefs.sliceCutawayMode
-            ) {
-              this.prefs = saveWorkbenchPreferences({
-                snapStep: this.mapState.snapStep as WorkbenchSnapStep,
-                sliceCutawayMode: this.mapState.sliceCutawayMode,
-              });
-            }
-            this.previewRuntime.syncEditorSliceCutaway();
-            this.mapCanvasCtrl.syncInteractivity();
-            this.viewportHud.sync();
-            this.renderLeftPanel();
-            this.previewRuntime.markDirty();
-            this.previewRuntime.renderPreviewNow();
-          },
-          onSwitchRoom: (roomId) => this.previewRuntime.switchActiveRoom(roomId),
-          onSelectEntity: (entityId) => this.setSelectedEntityIds([entityId]),
-          onEnterEditMode: () => {
-            if (this.previewRuntime.isSimRunning()) this.previewRuntime.setSimRunning(false);
-          },
-          onLiveTileDef: (tileDef) => {
-            this.runtime.getWorldMapController().patchLiveTileDef(tileDef, this.runtime.world.globals);
-            this.previewRuntime.markDirty();
-            this.previewRuntime.renderPreviewNow();
-          },
-          onOpenSpriteAtelierForTile: () => {
-            if (this.callbacks.onOpenSpriteAtelierForTile) {
-              this.callbacks.onOpenSpriteAtelierForTile(this.mapState.layer);
-            } else {
-              this.callbacks.onOpenClassicWorkshop();
-            }
-          },
-          onOpenExternalImport: () => {
-            void this.openExternalImportModal();
-          },
+      renderMapDesignerPane(this.dom.leftContentEl, proj, this.session, this.atlas, this.runtime.getActiveRoomId(), this.mapState, {
+        onStateChange: () => {
+          if (this.mapState.snapStep !== this.prefs.snapStep || this.mapState.sliceCutawayMode !== this.prefs.sliceCutawayMode) {
+            this.prefs = saveWorkbenchPreferences({
+              snapStep: this.mapState.snapStep as WorkbenchSnapStep,
+              sliceCutawayMode: this.mapState.sliceCutawayMode,
+            });
+          }
+          this.previewRuntime.syncEditorSliceCutaway();
+          this.mapCanvasCtrl.syncInteractivity();
+          this.viewportHud.sync();
+          this.renderLeftPanel();
+          this.previewRuntime.markDirty();
+          this.previewRuntime.renderPreviewNow();
         },
-      );
+        onSwitchRoom: (roomId) => this.previewRuntime.switchActiveRoom(roomId),
+        onSelectEntity: (entityId) => this.setSelectedEntityIds([entityId]),
+        onEnterEditMode: () => { if (this.previewRuntime.isSimRunning()) this.previewRuntime.setSimRunning(false); },
+        onLiveTileDef: (tileDef) => {
+          this.runtime.getWorldMapController().patchLiveTileDef(tileDef, this.runtime.world.globals);
+          this.previewRuntime.markDirty();
+          this.previewRuntime.renderPreviewNow();
+        },
+        onOpenSpriteAtelierForTile: () =>
+          this.callbacks.onOpenSpriteAtelierForTile
+            ? this.callbacks.onOpenSpriteAtelierForTile(this.mapState.layer)
+            : this.callbacks.onOpenClassicWorkshop(),
+        onOpenExternalImport: () => { void this.openExternalImportModal(); },
+      });
     } else if (this.leftTab === 'rules') {
       this.worldRulesPanel.renderInto(this.dom.leftContentEl, proj, this.session, this.runtime.getActiveRoomId());
     } else if (this.leftTab === 'hierarchy') {
@@ -749,9 +747,7 @@ export class EcsWorkbenchView {
           filterQuery: this.filterQuery,
         },
         {
-          onFilterChange: (q) => {
-            this.filterQuery = q;
-          },
+          onFilterChange: (q) => { this.filterQuery = q; },
           onInstantiatePrefab: (prefabId) => this.instantiatePrefabOntoViewport(prefabId),
           onSelectEntity: (entityId) => this.setSelectedEntityIds([entityId]),
           onToggleSelectEntity: (entityId) => {
@@ -767,35 +763,21 @@ export class EcsWorkbenchView {
         this.dom.leftContentEl,
         proj,
         this.session,
+        { selectedEntityId: this.selectedEntityId, selectedPrefabId: this.selectedPrefabId, filterQuery: this.prefabFilterQuery },
         {
-          selectedEntityId: this.selectedEntityId,
-          selectedPrefabId: this.selectedPrefabId,
-          filterQuery: this.prefabFilterQuery,
-        },
-        {
-          onFilterChange: (q) => {
-            this.prefabFilterQuery = q;
-          },
+          onFilterChange: (q) => { this.prefabFilterQuery = q; },
           onSaveEntityAsPrefab: (entityId, customName) => this.saveEntityAsPrefabQuick(entityId, customName),
           onInstantiatePrefab: (prefabId) => this.instantiatePrefabOntoViewport(prefabId),
-          onSelectPrefab: (prefabId) => {
-            this.selectedPrefabId = prefabId;
-            this.renderAllPanels();
-          },
+          onSelectPrefab: (prefabId) => { this.selectedPrefabId = prefabId; this.renderAllPanels(); },
         },
       );
     } else {
       renderAtlasPanel(this.dom.leftContentEl, this.atlas, this.session, {
-        onOpenExternalImport: () => {
-          void this.openExternalImportModal();
-        },
-        onOpenSpriteAtelier: () => {
-          if (this.callbacks.onOpenSpriteAtelierForTile) {
-            this.callbacks.onOpenSpriteAtelierForTile(this.mapState.layer);
-          } else {
-            this.callbacks.onOpenClassicWorkshop();
-          }
-        },
+        onOpenExternalImport: () => { void this.openExternalImportModal(); },
+        onOpenSpriteAtelier: () =>
+          this.callbacks.onOpenSpriteAtelierForTile
+            ? this.callbacks.onOpenSpriteAtelierForTile(this.mapState.layer)
+            : this.callbacks.onOpenClassicWorkshop(),
         onSyncAtlasAndRefresh: () => {
           this.previewGpu.syncAtlasToGpu();
           this.callbacks.onAtlasMutated();
@@ -930,44 +912,70 @@ export class EcsWorkbenchView {
     this.dom.rightContentEl.append(...entitySections, ...sceneSections);
   }
 
-  public async openExternalImportModal(): Promise<void> {
+  private mountModalOrDestroy<T extends { element: HTMLElement; destroy(): void }>(modal: T): T | null {
+    if (this.destroyed) { modal.destroy(); return null; }
+    this.modalPortalEl.appendChild(modal.element);
+    return modal;
+  }
+
+  public async openExternalImportModal(files?: readonly File[], tab?: 'standard' | 'forge' | 'packs'): Promise<void> {
     if (this.destroyed) return;
     if (!this.externalImportModal) {
-      if (!this.externalImportLoadPromise) {
-        this.externalImportLoadPromise = import('./ExternalImportModalView.ts')
-          .then(({ ExternalImportModalView }) => {
-            const modal = new ExternalImportModalView({
-              onCommit: (result, options) => this.handleExternalImportCommit(result, options),
-              getProject: () => this.session.getProject(),
-              onCommitCommands: (cmds, summary, focusHint) => this.handleAtomicAssetCommands(cmds, summary, focusHint),
-            });
-            if (this.destroyed) { modal.destroy(); } else {
-              this.externalImportModal = modal;
-              this.modalPortalEl.appendChild(modal.element);
-            }
-            return modal;
-          })
-          .finally(() => { this.externalImportLoadPromise = null; });
-      }
+      this.externalImportLoadPromise ??= import('./ExternalImportModalView.ts')
+        .then(({ ExternalImportModalView }) => {
+          const modal = new ExternalImportModalView({
+            onCommit: (result, options) => this.handleExternalImportCommit(result, options),
+            getProject: () => this.session.getProject(),
+            onCommitCommands: (cmds, summary, focusHint) => this.handleAtomicAssetCommands(cmds, summary, focusHint),
+          });
+          this.externalImportModal = this.mountModalOrDestroy(modal);
+          return modal;
+        })
+        .finally(() => { this.externalImportLoadPromise = null; });
       await this.externalImportLoadPromise;
     }
-    if (!this.destroyed && this.externalImportModal) this.externalImportModal.open();
+    if (this.destroyed || !this.externalImportModal) return;
+    if (files && files.length > 0) this.externalImportModal.openWithFiles(files, tab ?? 'standard');
+    else this.externalImportModal.open();
+  }
+
+  public async openAudioBankModal(notice?: string): Promise<void> {
+    if (this.destroyed) return;
+    if (!this.audioBankPanel) {
+      this.audioBankLoadPromise ??= import('./EcsWorkbenchAudioBankPanel.ts').then(({ EcsWorkbenchAudioBankPanel }) =>
+        (this.audioBankPanel = this.mountModalOrDestroy(new EcsWorkbenchAudioBankPanel({
+          session: this.session, host: this.host,
+          onStatusMessage: (msg) => { this.dom.statusLeftEl.textContent = msg; },
+        }))),
+      ).finally(() => { this.audioBankLoadPromise = null; });
+      await this.audioBankLoadPromise;
+    }
+    if (!this.destroyed) this.audioBankPanel?.open(notice);
+  }
+
+  public async openAssetSpecModal(): Promise<void> {
+    if (this.destroyed) return;
+    if (!this.assetSpecPanel) {
+      this.assetSpecLoadPromise ??= import('./EcsWorkbenchAssetSpecPanel.ts').then(({ EcsWorkbenchAssetSpecPanel }) =>
+        (this.assetSpecPanel = this.mountModalOrDestroy(new EcsWorkbenchAssetSpecPanel({
+          session: this.session, onAtlasMutated: () => this.syncCommittedAtlas(this.session.getProject()),
+          onStatusMessage: (msg) => { this.dom.statusLeftEl.textContent = msg; },
+        }))),
+      ).finally(() => { this.assetSpecLoadPromise = null; });
+      await this.assetSpecLoadPromise;
+    }
+    this.assetSpecPanel?.open();
   }
 
   public async openCloudPublishModal(): Promise<void> {
     if (this.destroyed) return;
     if (!this.cloudPublishModal) {
-      if (!this.cloudPublishLoadPromise) {
-        this.cloudPublishLoadPromise = import('./CloudPublishModalView.ts')
-          .then(({ CloudPublishModalView }) => {
-            const modal = new CloudPublishModalView();
-            if (this.destroyed) { modal.destroy(); return null; }
-            this.cloudPublishModal = modal;
-            this.modalPortalEl.appendChild(modal.element);
-            return modal;
-          })
-          .finally(() => { this.cloudPublishLoadPromise = null; });
-      }
+      this.cloudPublishLoadPromise ??= import('./CloudPublishModalView.ts')
+        .then(({ CloudPublishModalView }) => {
+          this.cloudPublishModal = this.mountModalOrDestroy(new CloudPublishModalView());
+          return this.cloudPublishModal;
+        })
+        .finally(() => { this.cloudPublishLoadPromise = null; });
       await this.cloudPublishLoadPromise;
     }
     if (!this.destroyed && this.cloudPublishModal) this.cloudPublishModal.open(this.session.getProject());
@@ -976,13 +984,18 @@ export class EcsWorkbenchView {
   public async openModelAtelierModal(initialModelId?: string): Promise<void> {
     if (this.destroyed) return;
     if (!this.modelAtelierModal) {
-      if (!this.modelAtelierLoadPromise) {
-        this.modelAtelierLoadPromise = import('./ModelAtelierModalView.ts')
-          .then(({ ModelAtelierModalView }) => {
-            const modal = new ModelAtelierModalView({
+      this.modelAtelierLoadPromise ??= import('./ModelAtelierModalView.ts')
+        .then(({ ModelAtelierModalView }) => {
+          this.modelAtelierModal = this.mountModalOrDestroy(
+            new ModelAtelierModalView({
               atlas: this.atlas,
               getProject: () => this.session.getProject(),
               getSpriteOptions: (proj) => collectProjectSpriteOptions(proj),
+              onRegisterSprite: (sprite) => {
+                if (this.session.dispatch({ type: 'upsert_custom_sprite', sprite }).ok) {
+                  this.syncCommittedAtlas(this.session.getProject());
+                }
+              },
               onSaveModel3D: (model) => {
                 const res = this.session.dispatch({ type: 'upsert_model_3d', model });
                 if (res.ok) {
@@ -994,42 +1007,21 @@ export class EcsWorkbenchView {
               onDeleteModel3D: (modelId) => { this.session.dispatch({ type: 'remove_model_3d', modelId }); },
               onSpawnModelEntity: (modelId) => {
                 const proj = this.session.getProject();
-                const roomId = this.runtime.getActiveRoomId() ?? proj.worldMap?.startRoomId;
-                const room = roomId ? proj.worldMap?.rooms.find((r) => r.id === roomId) : undefined;
-                const ts = proj.worldMap?.tileSize ?? 32;
-                const x = room ? Math.round(room.cols * ts * 0.5) : Math.round(proj.viewport.width * 0.5);
-                const y = room ? Math.round(room.rows * ts * 0.5) : Math.round(proj.viewport.height * 0.5);
                 const modelName = proj.models3d?.[modelId]?.name ?? modelId;
-                const entityId = `model_${modelId}_${(Date.now() % 10000).toString(36)}`;
-                const res = this.session.dispatch({
-                  type: 'spawn_entity',
-                  entity: {
-                    id: entityId,
-                    name: modelName,
-                    ...(roomId ? { roomId } : {}),
-                    components: {
-                      transform: { x, y, w: 32, h: 32 },
-                      sprite: { sprite: 'hero', alpha: 1 },
-                      spatial3d: { z: 0, height: 32, dimensionMask: 3 },
-                      mesh3d: { modelId, castShadow: true },
-                    },
-                  },
-                });
+                const spawned = buildSpawnModel3DCommand(proj, this.runtime.getActiveRoomId(), modelId, modelName);
+                const res = this.session.dispatch(spawned.command);
                 if (res.ok) {
                   this.modelAtelierModal?.close();
-                  this.setSelectedEntityIds([res.createdEntityId ?? entityId]);
+                  this.setSelectedEntityIds([res.createdEntityId ?? spawned.entityId]);
                   this.previewRuntime.renderPreviewNow();
                   this.dom.statusLeftEl.textContent = `已於場景生成 3D 模型實體「${modelName}」`;
                 }
               },
-            });
-            if (this.destroyed) { modal.destroy(); return null; }
-            this.modelAtelierModal = modal;
-            this.modalPortalEl.appendChild(modal.element);
-            return modal;
-          })
-          .finally(() => { this.modelAtelierLoadPromise = null; });
-      }
+            }),
+          );
+          return this.modelAtelierModal;
+        })
+        .finally(() => { this.modelAtelierLoadPromise = null; });
       await this.modelAtelierLoadPromise;
     }
     if (!this.destroyed && this.modelAtelierModal) this.modelAtelierModal.open(initialModelId);
@@ -1045,6 +1037,7 @@ export class EcsWorkbenchView {
     cmds: EcsStudioCommand[],
     summary: string,
     focusHint?: { leftTab?: 'map' | 'prefabs' | 'atlas' },
+    selectEntityId?: string,
   ): void {
     if (cmds.length === 0) return;
     const batchRes = this.session.dispatchBatch(cmds, summary);
@@ -1054,6 +1047,7 @@ export class EcsWorkbenchView {
     }
     this.syncCommittedAtlas(this.session.getProject());
     if (focusHint?.leftTab) this.setLeftTab(focusHint.leftTab);
+    if (selectEntityId) this.setSelectedEntityIds([batchRes.createdEntityId ?? selectEntityId]);
     this.previewRuntime.markDirty();
     this.previewRuntime.renderPreviewNow();
     this.renderAllPanels();
@@ -1099,14 +1093,17 @@ export class EcsWorkbenchView {
     this.destroyed = true;
     this.unsubSession();
     this.ac.abort();
+    this.dropRouter.destroy();
     this.viewportHud.destroy();
     this.workbenchOverlays.destroy();
     this.mapCanvasCtrl.destroy();
     this.worldRulesPanel.destroy();
-    if (this.externalImportModal) { this.externalImportModal.destroy(); this.externalImportModal = null; }
-    if (this.cloudPublishModal) { this.cloudPublishModal.destroy(); this.cloudPublishModal = null; }
-    if (this.modelAtelierModal) { this.modelAtelierModal.destroy(); this.modelAtelierModal = null; }
-    if (this.eventGraphView) { this.eventGraphView.destroy(); this.eventGraphView = null; }
+    this.externalImportModal?.destroy(); this.externalImportModal = null;
+    this.cloudPublishModal?.destroy(); this.cloudPublishModal = null;
+    this.modelAtelierModal?.destroy(); this.modelAtelierModal = null;
+    this.audioBankPanel?.destroy(); this.audioBankPanel = null;
+    this.assetSpecPanel?.destroy(); this.assetSpecPanel = null;
+    this.eventGraphView?.destroy(); this.eventGraphView = null;
     this.previewGpu.dispose();
     this.modalPortalEl.remove();
     this.element.remove();

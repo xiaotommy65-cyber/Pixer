@@ -52,6 +52,18 @@ import {
 } from './EcsTilemapTypes.ts';
 
 export {
+  handleGenerateGreyboxPlaceholders,
+  handleSetAssetSpec,
+  handleUpsertAssetSlot,
+} from './EcsStudioAssetSpecHandlers.ts';
+
+export {
+  handleRemoveAudioCue,
+  handleSetAudioManifest,
+  handleUpsertAudioCue,
+} from './EcsStudioAudioHandlers.ts';
+
+export {
   mergeOverridesIntoTarget,
   type AlignEntitiesInput,
   type DuplicateEntitiesInput,

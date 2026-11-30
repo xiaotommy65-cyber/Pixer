@@ -366,6 +366,27 @@ export class ExternalImportModalView {
     this.renderPreview();
   }
 
+  public openWithFiles(
+    files: FileList | readonly File[],
+    tab: 'standard' | 'forge' | 'packs' = 'standard',
+  ): void {
+    const targetTab = tab !== 'standard' && !this.forgeTab ? 'standard' : tab;
+    this.switchTab(targetTab);
+    this.element.hidden = false;
+    const list = Array.from(files);
+    if (list.length === 0) {
+      this.renderPreview();
+      return;
+    }
+    if (targetTab === 'forge' && this.forgeTab) {
+      void this.forgeTab.loadFile(list[0]);
+    } else if (targetTab === 'packs' && this.forgeTab) {
+      void this.forgeTab.loadPackFile(list[0]);
+    } else {
+      void this.handleFileList(list, false);
+    }
+  }
+
   public close(): void {
     this.element.hidden = true;
   }
@@ -374,7 +395,7 @@ export class ExternalImportModalView {
     return !this.element.hidden;
   }
 
-  private async handleFileList(list: FileList, appendToExisting: boolean): Promise<void> {
+  private async handleFileList(list: FileList | readonly File[], appendToExisting: boolean): Promise<void> {
     const incoming: InteropBundleFile[] = [];
     for (let i = 0; i < list.length; i++) {
       const f = list[i];

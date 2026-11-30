@@ -878,11 +878,25 @@ test('PixerMcpSession executes MCP JSON-RPC 2.0 tools, atomic dispatch_ecs_batch
 
   const initResp = mcp.handleRequest({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} });
   assert.ok(initResp && !initResp.error);
+  const initResult = initResp.result as {
+    protocolVersion: string;
+    capabilities: { tools?: unknown; resources?: unknown; prompts?: unknown };
+    serverInfo: { name: string; version: string };
+  };
+  assert.equal(initResult.protocolVersion, '2025-11-25');
+  assert.equal(initResult.serverInfo.version, '10.0.0');
+  assert.ok(initResult.capabilities.tools && initResult.capabilities.resources && initResult.capabilities.prompts);
+
   const toolsResp = mcp.handleRequest({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-  const tools = (toolsResp?.result as { tools: Array<{ name: string }> }).tools;
-  assert.ok(tools.some((t) => t.name === 'dispatch_ecs_batch'));
-  assert.ok(tools.some((t) => t.name === 'analyze_reachability'));
-  assert.ok(tools.some((t) => t.name === 'run_scripted_playtest'));
+  const tools = (toolsResp?.result as { tools: Array<{ name: string; outputSchema?: unknown; annotations?: unknown }> }).tools;
+  assert.equal(tools.length, 16);
+  assert.ok(tools.some((t) => t.name === 'edit_ecs'));
+  assert.ok(tools.some((t) => t.name === 'verify_world_reachability'));
+  assert.ok(tools.some((t) => t.name === 'run_playtest'));
+  assert.ok(tools.some((t) => t.name === 'inspect_scene'));
+  assert.ok(tools.some((t) => t.name === 'capture_viewport'));
+  assert.ok(tools.some((t) => t.name === 'control_workbench'));
+  assert.ok(tools.every((t) => Boolean(t.outputSchema) && Boolean(t.annotations)));
 
   // Atomic batch rollback: step 2 targets missing entity -> step 1 spawn MUST be rolled back
   const revBefore = mcp.session.getRevision();

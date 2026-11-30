@@ -1,6 +1,7 @@
 import path from 'path';
 import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
+import {pixerLiveBridgePlugin} from './scripts/pixer-live-bridge-plugin.ts';
 
 export default defineConfig(() => {
   return {
@@ -22,6 +23,8 @@ export default defineConfig(() => {
               { name: 'external-import', test: /src\/ui\/(ExternalImportModalView|InteropWorkerClient|PixelForgeImportTab)/ },
               { name: 'event-graph', test: /src\/ui\/EventGraphEditorView/ },
               { name: 'cloud-publish', test: /src\/ui\/CloudPublishModalView/ },
+              { name: 'audio-bank', test: /src\/ui\/EcsWorkbenchAudioBankPanel/ },
+              { name: 'asset-spec', test: /src\/ui\/EcsWorkbenchAssetSpecPanel/ },
               {
                 name: 'ecs-workbench',
                 test: /src\/ui\/(EcsWorkbench[A-Za-z]*|EcsWorldRulesInspectorPanel|EcsMapDesignerPanel)/,
@@ -41,6 +44,7 @@ export default defineConfig(() => {
       },
     },
     plugins: [
+      pixerLiveBridgePlugin(),
       VitePWA({
         registerType: 'autoUpdate',
         includeAssets: [

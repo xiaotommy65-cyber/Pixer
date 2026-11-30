@@ -4,6 +4,26 @@ import type { Camera3DProjectionMode } from '../math/Perspective3DMath.ts';
 import type { AnimationStateMachineDef } from '../sim/AnimationStateMachine.ts';
 import type { CartridgeId, SimEvent } from '../types/WorldTypes.ts';
 import {
+  checkAssetOriginPolicy,
+  ECS_ASSET_ORIGINS,
+  ECS_ASSET_ROLES,
+  ECS_ASSET_SLOT_STATUSES,
+  validateAssetSpec,
+  type AssetOrigin,
+  type AssetSlotRole,
+  type AssetSlotStatus,
+  type EcsAssetSlotDef,
+  type EcsAssetSpecDef,
+} from './EcsAssetSpec.ts';
+import {
+  ECS_AUDIO_BGM_KEYS,
+  ECS_AUDIO_SFX_KEYS,
+  ECS_AUDIO_TACTILE_KEYS,
+  validateAudioManifest,
+  type EcsAudioChannel,
+  type EcsAudioManifestDef,
+} from './EcsAudioSchema.ts';
+import {
   validateCutsceneDef,
   type EcsCameraMotionKind,
   type EcsCutsceneDef,
@@ -17,7 +37,22 @@ import type { EcsWorldMapDef } from './EcsTilemapTypes.ts';
 import { validateVoxelCellDef } from './EcsVoxelVolume.ts';
 
 export {
+  ECS_ASSET_ORIGINS,
+  ECS_ASSET_ROLES,
+  ECS_ASSET_SLOT_STATUSES,
+  ECS_AUDIO_BGM_KEYS,
+  ECS_AUDIO_SFX_KEYS,
+  ECS_AUDIO_TACTILE_KEYS,
+  validateAssetSpec,
+  validateAudioManifest,
   validateCutsceneDef,
+  type AssetOrigin,
+  type AssetSlotRole,
+  type AssetSlotStatus,
+  type EcsAssetSlotDef,
+  type EcsAssetSpecDef,
+  type EcsAudioChannel,
+  type EcsAudioManifestDef,
   type EcsCameraMotionKind,
   type EcsCutsceneDef,
   type EcsCutsceneShotDef,
@@ -74,6 +109,12 @@ export interface EcsCustomSpriteDef {
   recipe?: EcsProceduralSpriteRecipe;
   /** Zlib-compressed + base64-encoded lossless RGBA8 pixel buffer (for Aseprite/LDtk/Tiled imports). */
   rgbaB64?: string;
+  /** Asset bloodline origin for Anti-Slop policy enforcement. */
+  origin?: AssetOrigin;
+  /** Optional semantic asset slot role linked to project.assetSpec. */
+  role?: AssetSlotRole;
+  /** Optional free-form search/organization tags. */
+  tags?: string[];
 }
 
 export interface EcsWaypoint {
@@ -601,6 +642,10 @@ export interface EcsProjectV2 {
   customSprites?: Record<string, EcsCustomSpriteDef>;
   /** Optional project-embedded 3D cuboid / glTF models (Phase B). */
   models3d?: Record<string, EcsModel3DDef>;
+  /** Optional external audio asset manifest (CDN/relative .opus/.mp3 URLs, zero procedural synth). */
+  audioManifest?: EcsAudioManifestDef;
+  /** Optional Style Bible & Asset Gap specification (Wave 9B Anti-Slop). */
+  assetSpec?: EcsAssetSpecDef;
   paths: Record<string, EcsWaypoint[]>;
   animations: AnimationStateMachineDef[];
   prefabs: Record<string, EcsPrefabDef>;
@@ -629,6 +674,8 @@ export interface EcsValidationResult {
 }
 
 const PROCEDURAL_PATTERN_SET: ReadonlySet<string> = new Set(ECS_PROCEDURAL_SPRITE_PATTERNS);
+const ASSET_ORIGIN_SET: ReadonlySet<string> = new Set(ECS_ASSET_ORIGINS);
+const ASSET_ROLE_SET: ReadonlySet<string> = new Set(ECS_ASSET_ROLES);
 
 export function validateCustomSpriteDef(def: unknown, keyHint?: string): string[] {
   const errors: string[] = [];
@@ -669,6 +716,21 @@ export function validateCustomSpriteDef(def: unknown, keyHint?: string): string[
         errors.push(`${label}.recipe.baseHex must be a #rrggbb hex string`);
       }
     }
+  }
+  const originValid = s.origin === undefined || (typeof s.origin === 'string' && ASSET_ORIGIN_SET.has(s.origin));
+  if (!originValid) {
+    errors.push(`${label}.origin '${String(s.origin)}' is invalid`);
+  }
+  const roleValid = s.role === undefined || (typeof s.role === 'string' && ASSET_ROLE_SET.has(s.role));
+  if (!roleValid) {
+    errors.push(`${label}.role '${String(s.role)}' is invalid`);
+  }
+  if (originValid && roleValid && s.origin !== undefined) {
+    const policy = checkAssetOriginPolicy({ origin: s.origin, role: s.role });
+    if (!policy.ok) errors.push(`${label}: ${policy.reason}`);
+  }
+  if (s.tags !== undefined && (!Array.isArray(s.tags) || s.tags.some((t) => typeof t !== 'string'))) {
+    errors.push(`${label}.tags must be an array of strings`);
   }
   return errors;
 }
@@ -722,6 +784,12 @@ export function validateEcsProjectV2(raw: unknown): EcsValidationResult {
         errors.push(...validateModel3DDef(def, `models3d.${key}`));
       }
     }
+  }
+  if (p.audioManifest !== undefined) {
+    errors.push(...validateAudioManifest(p.audioManifest, 'audioManifest'));
+  }
+  if (p.assetSpec !== undefined) {
+    errors.push(...validateAssetSpec(p.assetSpec, 'assetSpec'));
   }
   if (p.worldMap?.rooms) {
     for (let rIdx = 0; rIdx < p.worldMap.rooms.length; rIdx++) {
