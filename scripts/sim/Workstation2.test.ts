@@ -445,7 +445,8 @@ test('Wave 8 Track B: DropRouter extension routing, 3D spawn command, textured G
 
   const mainSrc = readFileSync(resolve(process.cwd(), 'src/main.ts'), 'utf8');
   assert.ok(
-    mainSrc.includes('host.loadAudioManifest(proj.audioManifest)'),
+    mainSrc.includes('host.loadAudioManifest(proj.audioManifest') &&
+      mainSrc.includes('DEFAULT_CC0_AUDIO_MANIFEST'),
     'main.ts launchEcsProjectInArcade must sync project audioManifest into EngineHost',
   );
 

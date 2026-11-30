@@ -7,6 +7,7 @@ import { ASTRAL_RIFT_PROJECT } from '../game/astralRift/AstralRiftProject.ts';
 import { EMERALD_RUINS_PROJECT } from '../game/emeraldRuins/EmeraldRuinsProject.ts';
 import { OBSIDIAN_CITADEL_PROJECT } from '../game/obsidianCitadel/ObsidianCitadelProject.ts';
 import { RHYTHM_BASTION_PROJECT } from '../game/rhythmBastion/RhythmBastionProject.ts';
+import { SUNBREEZE_HAMLET_PROJECT } from '../game/sunbreezeHamlet/SunbreezeHamletProject.ts';
 
 export interface WorkbenchDiagReport {
   ok: boolean;
@@ -28,6 +29,7 @@ export interface SpritePickerOption {
 export const BUILTIN_ECS_PROJECTS: readonly { id: string; label: string; project: EcsProjectV2 }[] = [
   { id: OBSIDIAN_CITADEL_PROJECT.meta.id, label: 'PA-14 黑曜魔王城：赤月王座 (HD-2D)', project: OBSIDIAN_CITADEL_PROJECT },
   { id: EMERALD_RUINS_PROJECT.meta.id, label: 'PA-15 翠律遺跡：星露聖域 (自訂瓦片 M1)', project: EMERALD_RUINS_PROJECT },
+  { id: SUNBREEZE_HAMLET_PROJECT.meta.id, label: 'PA-16 晴嵐微鎮：晨光市集 (CC0 人類美術+音效)', project: SUNBREEZE_HAMLET_PROJECT },
   { id: RHYTHM_BASTION_PROJECT.meta.id, label: 'PA-11 星軌節奏塔防', project: RHYTHM_BASTION_PROJECT },
   { id: ASTRAL_RIFT_PROJECT.meta.id, label: 'PA-12 時空裂隙 (9.0 旗艦)', project: ASTRAL_RIFT_PROJECT },
 ];

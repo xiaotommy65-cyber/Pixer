@@ -22,6 +22,34 @@ export const ECS_AUDIO_TACTILE_KEYS = [
 export type EcsAudioChannel = 'sfx' | 'bgm' | 'tactile';
 export type EcsAudioManifestDef = ExternalAudioManifest;
 
+/** Default CC0 external audio pack (Kenney Interface Sounds, zero procedural synthesis). */
+export const DEFAULT_CC0_AUDIO_MANIFEST: Readonly<EcsAudioManifestDef> = {
+  baseUrl: './assets/packs/cc0-starter/audio/',
+  sfx: {
+    jump: 'maximize_001.wav',
+    star: 'glass_002.wav',
+    stomp: 'drop_001.wav',
+    hurt: 'error_008.wav',
+    laser: 'glitch_003.wav',
+    key: 'confirmation_001.wav',
+    win: 'confirmation_004.wav',
+    bounce: 'pluck_001.wav',
+    explode: 'bong_001.wav',
+    ignite: 'open_001.wav',
+    snap: 'click_002.wav',
+    charge: 'maximize_007.wav',
+    rail: 'toggle_004.wav',
+  },
+  tactile: {
+    face: 'click_002.wav',
+    dpad: 'tick_002.wav',
+    bumper: 'toggle_004.wav',
+    system: 'back_001.wav',
+    ui: 'back_001.wav',
+    stick: 'tick_002.wav',
+  },
+};
+
 const CHANNEL_KEY_SETS: Readonly<Record<EcsAudioChannel, ReadonlySet<string>>> = {
   sfx: new Set<string>(ECS_AUDIO_SFX_KEYS),
   bgm: new Set<string>(ECS_AUDIO_BGM_KEYS),

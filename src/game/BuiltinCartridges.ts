@@ -11,6 +11,7 @@ import cloudberryJson from './cloudberry/cloudberry.cartridge.json' with { type:
 import { EMERALD_RUINS_PROJECT } from './emeraldRuins/EmeraldRuinsProject.ts';
 import { OBSIDIAN_CITADEL_PROJECT } from './obsidianCitadel/ObsidianCitadelProject.ts';
 import { RHYTHM_BASTION_PROJECT } from './rhythmBastion/RhythmBastionProject.ts';
+import { SUNBREEZE_HAMLET_PROJECT } from './sunbreezeHamlet/SunbreezeHamletProject.ts';
 import sugarStarlightJson from './sugarStarlight/sugarStarlight.cartridge.json' with { type: 'json' };
 
 /**
@@ -187,6 +188,31 @@ export const CORE_DATA_PLUGINS: readonly CartridgePluginDefinition[] = [
       r: '表裡切界',
       rightStick: '視口',
       legend: '←→ 移動 · B 跳躍 · A 鉤索擺盪 · R 切換表裡世界 · L 重試',
+    }),
+  },
+  {
+    meta: {
+      id: 'sunbreeze-hamlet',
+      code: 'PA-16',
+      title: '晴嵐微鎮：晨光市集',
+      subtitle: '100% 真實人類 CC0 像素基底 × Kenney 實錄音效 × 零 AI Slop',
+      genre: 'HD-2D 人類CC0微鎮',
+      accentHex: '#f59e0b',
+      badgeText: 'Kenney CC0 1:1 切片 · 實錄 .wav 音效 · 零 Slop 示範',
+      controlsHint: 'WASD 移動 · B/Space 衝刺 · 取得東側工坊銀鑰開啟北門前往松林聖丘！',
+      goalHint: '收集市集金幣與工坊銀鑰解開木閘門，前往靜謐松林聖丘取得晨光金壺！',
+      defaultScript: SANDBOX_DEFAULT_SCRIPT,
+    },
+    factory: () => new EcsCartridgeRuntime(SUNBREEZE_HAMLET_PROJECT),
+    resolveControlProfile: () => ({
+      a: '互動',
+      b: '衝刺',
+      x: '視角',
+      y: '互動',
+      l: '重試',
+      r: '地圖',
+      rightStick: '視口',
+      legend: '方向鍵移動 · B 衝刺 · L 重試 · 100% CC0 人類像素與實錄音效示範',
     }),
   },
 ];
