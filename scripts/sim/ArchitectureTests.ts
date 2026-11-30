@@ -207,6 +207,7 @@ export function testArchitectureBoundariesAndLifecycle(): void {
     'InteropWorkerClient.ts',
     'ModelAtelierModalView.ts',
     'EcsWorkbenchAudioBankPanel.ts',
+    'EcsWorkbenchAssetSpecPanel.ts',
     'EcsWorkbenchDropRouter.ts',
   ];
   for (const viewFile of newUiViews) {
@@ -226,6 +227,7 @@ export function testArchitectureBoundariesAndLifecycle(): void {
     'ConsoleSpatialController.ts',
     'ModelAtelierModalView.ts',
     'EcsWorkbenchAudioBankPanel.ts',
+    'EcsWorkbenchAssetSpecPanel.ts',
     'EcsWorkbenchDropRouter.ts',
   ]) {
     const ovSrc = fs.readFileSync(path.join(rootDir, 'src/ui', overlayFile), 'utf8');
