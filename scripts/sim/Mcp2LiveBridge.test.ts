@@ -144,7 +144,7 @@ test('MCP 2.0 (2025-11-25) exposes exactly 16 curated tools with Annotations & o
     params: { uri: 'pixer://grammar' },
   });
   const grammarText = ((readGrammar?.result as { contents: Array<{ text: string }> }).contents[0]!).text;
-  assert.equal(JSON.parse(grammarText).commands.length, 54);
+  assert.equal(JSON.parse(grammarText).commands.length, 57);
 
   const readSlice = mcp.handleRequest({
     jsonrpc: '2.0',

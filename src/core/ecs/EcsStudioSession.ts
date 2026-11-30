@@ -9,6 +9,8 @@ import {
   cloneEcsProject,
   getEntityPrefabId,
   validateEcsProjectV2,
+  type EcsAssetSlotDef,
+  type EcsAssetSpecDef,
   type EcsAudioChannel,
   type EcsAudioManifestDef,
   type EcsComponentOverrides,
@@ -35,6 +37,7 @@ import {
   handleFillRect,
   handleFillRoomBox3D,
   handleFloodFill,
+  handleGenerateGreyboxPlaceholders,
   handleInstantiatePrefab,
   handlePaintTiles,
   handlePatchEntity,
@@ -51,6 +54,7 @@ import {
   handleRemoveScript,
   handleRevertPrefabOverrides,
   handleSaveEntityAsPrefab,
+  handleSetAssetSpec,
   handleSetAtmosphere,
   handleSetAudioManifest,
   handleSetCamera3DPose,
@@ -66,6 +70,7 @@ import {
   handleUpdatePrefab,
   handleUpsertAiProfile,
   handleUpsertAnimation,
+  handleUpsertAssetSlot,
   handleUpsertAudioCue,
   handleUpsertCustomSprite,
   handleUpsertCutscene,
@@ -301,7 +306,10 @@ export type EcsStudioCommand =
     }
   | { type: 'set_audio_manifest'; manifest: EcsAudioManifestDef; merge?: boolean }
   | { type: 'upsert_audio_cue'; channel: EcsAudioChannel; key: string; url: string }
-  | { type: 'remove_audio_cue'; channel: EcsAudioChannel; key: string };
+  | { type: 'remove_audio_cue'; channel: EcsAudioChannel; key: string }
+  | { type: 'set_asset_spec'; spec: EcsAssetSpecDef; merge?: boolean }
+  | { type: 'upsert_asset_slot'; slot: EcsAssetSlotDef }
+  | { type: 'generate_greybox_placeholders'; overwriteExisting?: boolean };
 
 export const ECS_COMMAND_CATALOG: readonly EcsCommandGrammarEntry[] = [
   { type: 'ensure_world_map', category: 'world_map', fields: 'cols?, rows?, roomName?', note: 'Initialize a 32px multi-room HD-2D worldMap if missing.' },
@@ -358,6 +366,9 @@ export const ECS_COMMAND_CATALOG: readonly EcsCommandGrammarEntry[] = [
   { type: 'set_audio_manifest', category: 'assets', fields: 'manifest: {baseUrl?, bgm?, sfx?, tactile?}, merge?', note: 'Set or merge project external audio manifest (CDN/relative .opus/.mp3 URLs, zero procedural synth).' },
   { type: 'upsert_audio_cue', category: 'assets', fields: 'channel: "sfx"|"bgm"|"tactile", key, url', note: 'Bind or update a validated external audio cue URL in project.audioManifest.' },
   { type: 'remove_audio_cue', category: 'assets', fields: 'channel: "sfx"|"bgm"|"tactile", key', note: 'Remove an external audio cue binding from project.audioManifest.' },
+  { type: 'set_asset_spec', category: 'assets', fields: 'spec: {theme, tileSize, paletteId?, customPaletteHex?, perspectiveHint?, lightDirection?, heroSize?, slots{}}, merge?', note: 'Set or merge project Style Bible & asset slot manifest with Anti-Slop origin policy validation.' },
+  { type: 'upsert_asset_slot', category: 'assets', fields: 'slot: {id, role, status, targetWidth?, targetHeight?, expectedOrigin?, actualOrigin?, tags?, notes?, promptHint?, linkedSpriteId?, linkedModelId?, linkedAudioCue?}', note: 'Create or update an asset gap slot in project.assetSpec (enforcing Anti-Slop origin bloodline policy).' },
+  { type: 'generate_greybox_placeholders', category: 'assets', fields: 'overwriteExisting?', note: 'Generate deterministic color-coded procedural greybox sprites for sprite-bearing assetSpec slots and link them.' },
 ] as const;
 
 export interface EcsHistoryItem {
@@ -489,6 +500,16 @@ export class EcsStudioSession {
       ...(m.sfx ? { sfx: { ...m.sfx } } : {}),
       ...(m.tactile ? { tactile: { ...m.tactile } } : {}),
     };
+  }
+
+  public getAssetSpec(): EcsAssetSpecDef | undefined {
+    const spec = this.doc.assetSpec;
+    if (!spec) return undefined;
+    try {
+      return structuredClone(spec);
+    } catch {
+      return JSON.parse(JSON.stringify(spec)) as EcsAssetSpecDef;
+    }
   }
 
   public onChange(fn: (doc: EcsProjectV2, revision: number) => void): () => void {
@@ -651,6 +672,12 @@ export class EcsStudioSession {
         return handleUpsertAudioCue(next, cmd.channel, cmd.key, cmd.url);
       case 'remove_audio_cue':
         return handleRemoveAudioCue(next, cmd.channel, cmd.key);
+      case 'set_asset_spec':
+        return handleSetAssetSpec(next, cmd.spec, cmd.merge);
+      case 'upsert_asset_slot':
+        return handleUpsertAssetSlot(next, cmd.slot);
+      case 'generate_greybox_placeholders':
+        return handleGenerateGreyboxPlaceholders(next, cmd.overwriteExisting);
       default:
         return { ok: false, summary: '未知指令', errors: ['Unknown ECS command'] };
     }
